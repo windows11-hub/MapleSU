@@ -966,6 +966,59 @@ class UltraEnvironmentInstallPanel internal constructor(
             }
         }
     }
+
+    /**
+     * 热加载 SDK：不写启动分区、不重启设备，就地装载内核模块。
+     *
+     * 与 [install] 的区别只在部署模式（HotLoad vs Boot）。Boot 把 SDK 写进启动镜像，
+     * 需要可写的 boot/init_boot 分区；本机 BL 已锁定，任何分区写入都会被 ABL 拒绝，
+     * 所以那条路必然失败。HotLoad 借越狱拿到的临时 root 直接装载，装载完 SDK 自己
+     * 重启 zygote 让授权通道生效，代价是每次开机都要重新执行一次。
+     *
+     * 前置条件：必须已经越狱成功（存在活跃的 root lease）。没有 root 时装载会失败，
+     * 错误会原样带到 [detail] 供诊断。
+     */
+    fun hotload() {
+        if (busy) return
+        refreshJob?.cancel()
+        busy = true
+        message = null
+        detail = null
+        readiness = UltraEnvironmentInstallReadiness.NotChecked
+        scope.launch {
+            try {
+                val (result, failureReason) = runUltraEnvironmentAction {
+                    runInterruptible(Dispatchers.IO) {
+                        val result = UltraEnvironmentHotLoad.install(context)
+                        result to UltraEnvironmentHotLoad.lastFailureReason
+                    }
+                }
+                val summary = context.getString(when (result) {
+                    UltraEnvironmentHotLoad.Result.SUBMITTED -> R.string.ultra_sdk_hotload_submitted
+                    UltraEnvironmentHotLoad.Result.FAILED -> R.string.ui_d_env_install_failed
+                    UltraEnvironmentHotLoad.Result.REFUSED -> R.string.ultra_sdk_hotload_refused
+                })
+                readiness = if (result == UltraEnvironmentHotLoad.Result.SUBMITTED)
+                    UltraEnvironmentInstallReadiness.NotChecked else UltraEnvironmentInstallReadiness.Unavailable
+                message = null
+                detail = failureReason.takeUnless { result == UltraEnvironmentHotLoad.Result.SUBMITTED }
+                if (result != UltraEnvironmentHotLoad.Result.SUBMITTED) {
+                    OperationErrors.report("SDK热加载", UltraSdkLogging.redact(
+                        listOfNotNull(summary, detail).joinToString("\n")))
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                Log.w(TAG, "SDK hot load failed", error)
+                readiness = UltraEnvironmentInstallReadiness.Unavailable
+                message = null
+                detail = error.toString()
+                OperationErrors.report("SDK热加载", UltraSdkLogging.redact(detail.orEmpty()))
+            } finally {
+                busy = false
+                refresh(homeMode, homeConfirmedAbsent)
+            }
+        }
+    }
 }
 
 internal fun environmentInstallVisible(
