@@ -126,15 +126,30 @@ object UltraEnvironmentInstaller {
     }
 
     /**
-     * 生产适配：全仓唯一出现 `installEnvironment("Boot"` 的地方。
+     * 生产适配：全仓唯一提交 `installEnvironment` 的地方。
      *
      * 显式升级和软件刷新均提交真实 SDK 写入；Running 不代替写入。
+     *
+     * 部署模式选择（这是锁定 BL 设备能否使用的关键）：
+     *
+     * - `HotLoad`：运行时就地装载 SDK 内核模块，**不写启动分区、不重启设备**。
+     *   越狱（provider 临时 root）拿到 root 之后即可完成，适合 boot 分区不可写
+     *   （BL 锁定 / AVB 强制校验 / OTA 后 boot 被替换）的设备。装载完成后 SDK 会
+     *   重启 zygote 让授权通道生效，因此每次开机都需要重新执行一次。
+     * - `Boot`：把 SDK 写进启动镜像，重启后由 init 自动装载，一次安装长期有效。
+     *   需要可写的 boot/init_boot 分区，锁 BL 设备上必然失败。
+     * - `Refresh`：只刷新已安装环境的数据，不重新装载内核模块。
+     *
+     * 默认走 HotLoad：它在两种设备上都成立，而 Boot 在锁 BL 设备上不可用。
      */
     fun portOf(client: UltraRuntimeClient, intent: Intent = Intent.ReuseRunning): InstallPort = object : InstallPort {
         override fun environmentState(): NativeReceipt = client.environmentState()
 
         override fun submitInstall(): NativeReceipt = client.installEnvironment(
-            if (intent == Intent.RefreshToBundledBuild) "Refresh" else "Boot", "")
+            when (intent) {
+                Intent.RefreshToBundledBuild -> "Refresh"
+                else -> "HotLoad"
+            }, "")
     }
 
     /**
