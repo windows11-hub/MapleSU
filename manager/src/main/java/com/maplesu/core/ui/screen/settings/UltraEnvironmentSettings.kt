@@ -1093,6 +1093,10 @@ private fun installActionLabel(panel: UltraEnvironmentInstallPanel): String = st
 @Composable
 fun UltraEnvironmentInstallCardMiuix(panel: UltraEnvironmentInstallPanel, onOpenDiagnostics: () -> Unit) {
     if (!panel.visible) return
+    val hotloadDialog = rememberConfirmDialog(onConfirm = panel::hotload)
+    val hotloadTitle = stringResource(R.string.ultra_sdk_hotload_confirm_title)
+    val hotloadMessage = stringResource(R.string.ultra_sdk_hotload_confirm_message)
+    val hotloadAction = stringResource(R.string.ultra_sdk_hotload_action)
     val title = stringResource(R.string.ultra_sdk_install_title)
     MiuixCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
         BasicComponent(
@@ -1122,7 +1126,7 @@ fun UltraEnvironmentInstallCardMiuix(panel: UltraEnvironmentInstallPanel, onOpen
             )
             MiuixTextButton(
                 text = stringResource(R.string.ultra_sdk_hotload_action),
-                onClick = { panel.hotload() },
+                onClick = { hotloadDialog.showConfirm(title = hotloadTitle, content = hotloadMessage, confirm = hotloadAction) },
                 enabled = !panel.busy,
                 modifier = Modifier.heightIn(min = 48.dp),
             )
@@ -1133,6 +1137,10 @@ fun UltraEnvironmentInstallCardMiuix(panel: UltraEnvironmentInstallPanel, onOpen
 @Composable
 fun UltraEnvironmentInstallCardMaterial(panel: UltraEnvironmentInstallPanel, onOpenDiagnostics: () -> Unit) {
     if (!panel.visible) return
+    val hotloadDialog = rememberConfirmDialog(onConfirm = panel::hotload)
+    val hotloadTitle = stringResource(R.string.ultra_sdk_hotload_confirm_title)
+    val hotloadMessage = stringResource(R.string.ultra_sdk_hotload_confirm_message)
+    val hotloadAction = stringResource(R.string.ultra_sdk_hotload_action)
     MaterialCard(modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Column(modifier = Modifier.padding(16.dp)) {
             MaterialText(stringResource(R.string.ultra_sdk_install_title), style = MaterialTheme.typography.titleMedium)
@@ -1149,7 +1157,7 @@ fun UltraEnvironmentInstallCardMaterial(panel: UltraEnvironmentInstallPanel, onO
                     modifier = Modifier.heightIn(min = 48.dp)) {
                     MaterialText(installActionLabel(panel))
                 }
-                MaterialTextButton(onClick = { panel.hotload() }, enabled = !panel.busy,
+                MaterialTextButton(onClick = { hotloadDialog.showConfirm(title = hotloadTitle, content = hotloadMessage, confirm = hotloadAction) }, enabled = !panel.busy,
                     modifier = Modifier.heightIn(min = 48.dp)) {
                     MaterialText(stringResource(R.string.ultra_sdk_hotload_action))
                 }
