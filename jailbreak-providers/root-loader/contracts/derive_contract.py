@@ -118,10 +118,54 @@ class Type:
         self.extra = None      # ARRAY: (elem, index, nelems); VAR/FUNC: type id
 
 
+def _btf_header_plausible(image: bytes, offset: int) -> bool:
+    """True when a 0xEB9F at `offset` really starts a .BTF blob.
+
+    0xEB9F is only two bytes, so it also occurs by accident inside type records
+    (a struct member offset, a name offset) and in unrelated rodata. Taking the
+    first hit picked such a coincidence on 6.6.118 and the header fields decoded
+    to nonsense (hdr_len in the billions), which surfaced as "BTF type section
+    runs past the end of the image". Validate the header instead of trusting it.
+    """
+    if offset + 24 > len(image):
+        return False
+    (magic, version, _flags, hdr_len, type_off, type_len, str_off,
+     str_len) = struct.unpack_from("<HBBIIIII", image, offset)
+    if magic != 0xEB9F or version != 1:
+        return False
+    # v1 headers are 24 bytes; nothing larger is in use, and a huge value is the
+    # signature of a coincidental match rather than a header.
+    if hdr_len != 24:
+        return False
+    # Sections are laid out inside the blob, type first, then strings.
+    if type_off != 0:
+        return False
+    if type_len == 0 or str_len == 0:
+        return False
+    if str_off < type_len:
+        return False
+    end = offset + hdr_len + str_off + str_len
+    return end <= len(image)
+
+
 class Btf:
     def __init__(self, image: bytes):
-        offset = image.find(BTF_MAGIC)
+        offset = -1
+        scan = 0
+        rejected = 0
+        while True:
+            hit = image.find(BTF_MAGIC, scan)
+            if hit < 0:
+                break
+            if _btf_header_plausible(image, hit):
+                offset = hit
+                break
+            rejected += 1
+            scan = hit + 1
         if offset < 0:
+            if rejected:
+                die("no plausible .BTF header in the image "
+                    "(%d accidental 0xEB9F match(es) rejected)" % rejected)
             die("no .BTF magic in the image")
         (magic, version, flags, hdr_len, type_off, type_len, str_off,
          str_len) = struct.unpack_from("<HBBIIIII", image, offset)
