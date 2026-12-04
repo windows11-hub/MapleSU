@@ -43,6 +43,9 @@
  * and creates the marker; the module itself is generic across releases and the
  * spec is what makes it target-exact. */
 #define MAPLESU_USE_IR MAPLESU_ATTEMPT_DIRECTORY "/use-ir"
+/* L3 route: load maplesu_l3.ko and arm the resident gate before the daemon starts.
+ * Distinct from use-ir, which loads the .ir_spec-carrying module and soft reboots. */
+#define MAPLESU_USE_L3 MAPLESU_ATTEMPT_DIRECTORY "/use-l3"
 /* W0 decision experiment (manual 8 / W0): apply the patches, restore the entry
  * policy, and stay in the current boot so a caller can probe whether ART survives
  * in this kernel state. Never present in a product run. */
@@ -1462,6 +1465,273 @@ static int install_ir(const char *enforce_field) {
     log_line("maplesu-dirtyfrag: ir: soft reboot exec failed errno=%d\n", saved);
     return ir_fail("/dev/dfme2", 88, "MAPLESU_IR_REBOOT_FAILED", "soft reboot exec",
                    enforce_field);
+}
+/*
+ * ============================================================================
+ * L3 (ABI v2) stage: load the resident credential gate and arm it.
+ * ============================================================================
+ *
+ * Why this exists
+ * ---------------
+ * maplesu_root.ko is a one-shot trampoline: it turns SELinux permissive, hands a
+ * kernel-domain root shell to this process and is done. What ksud needs to talk to
+ * afterwards is maplesu_l3.ko -- the resident gate that converts "a process the
+ * manager trusts" into "a process with kernel-root credentials" from inside the
+ * kernel, with no userspace capability to mint root.
+ *
+ * Load order: maplesu_root.ko is loaded by the exploit -> it execs this helper in
+ * the permissive window -> this helper loads maplesu_l3.ko and arms the gate ->
+ * ksud starts and drives the gate through prctl(4, 1, token_lo, token_hi, uid).
+ *
+ * The gate rides on the kernel's own PR_SET_DUMPABLE (option 4), which carries no
+ * payload in any real call, so a non-zero token is what makes a call this gate's:
+ *
+ *     prctl(4, 0, token_lo, token_hi, owner_uid)      ARM
+ *     prctl(4, 1, token_lo, token_hi, owner_uid)      SU
+ *
+ * PR_SET_DUMPABLE returns 0 natively for arg2 in {0, 1}, so prctl() == 0 proves
+ * nothing. The gate is armed only when the module's own ring-buffer line
+ *
+ *     maplesu_l3: armed owner=<uid> pool=<n>
+ *
+ * appears between two bounded reads around the call. Everything here fails closed:
+ * a load absent from /proc/modules, or an ARM whose marker never appears, leaves
+ * suGate = UNAVAILABLE with a reason code and publishes no token.
+ */
+
+/* Staged next to the exploit's own attempt directory, owned by the App uid. */
+#define MAPLESU_L3_MODULE_FILE "maplesu_l3.ko"
+#define MAPLESU_L3_MODULE_NAME "maplesu_l3"
+#define MAPLESU_L3_MODULE_LIMIT (512 * 1024)
+#define MAPLESU_L3_REASON_STAGE_MISSING_LOCAL "STAGE3_MISSING"
+/* The module prints its ARM line synchronously inside the prctl that armed it, so
+ * this is only a scheduler allowance, not a wait for kernel work. */
+#define MAPLESU_L3_MARKER_WAIT_MS 1500
+#define MAPLESU_L3_MARKER_POLL_USEC 20000
+
+/* One staged file from the attempt directory, validated like install_ir() does. */
+static int l3_read_staged(int dirfd, const char *name, unsigned char *buffer,
+                          size_t capacity, size_t *out_size) {
+    const int fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat info;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
+        (size_t)info.st_size > capacity) {
+        close(fd);
+        errno = EINVAL;
+        return -1;
+    }
+    size_t used = 0;
+    while (used < (size_t)info.st_size) {
+        const ssize_t got = read(fd, buffer + used, (size_t)info.st_size - used);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        used += (size_t)got;
+    }
+    const int saved = errno;
+    close(fd);
+    if (used != (size_t)info.st_size) { errno = used ? saved : EIO; return -1; }
+    *out_size = used;
+    return 0;
+}
+
+/* /proc/modules is the readiness marker the manager reads back later, so a load
+ * that cannot be observed there is not a load. */
+static int l3_proc_modules_has(const char *name) {
+    const int fd = open("/proc/modules", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char buffer[8192];
+    const ssize_t count = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    if (count <= 0) return 0;
+    buffer[count] = '\0';
+    const size_t want = strlen(name);
+    for (char *line = buffer; line != NULL && *line != '\0';) {
+        char *next = strchr(line, '\n');
+        if (!strncmp(line, name, want) && (line[want] == ' ' || line[want] == '\t'))
+            return 1;
+        if (next == NULL) break;
+        line = next + 1;
+    }
+    return 0;
+}
+
+/* Count the gate's ARM markers for this owner. ABI v2 requires the count to grow
+ * across the call: an unchanged buffer means the module never acknowledged this
+ * ARM (a stale line is not proof), and an unreadable buffer means no evidence. */
+static int l3_count_arm_markers(unsigned int owner_uid, int *readable) {
+    static char buffer[1 << 18];
+    size_t length = 0;
+    const long count = klog_read_all(buffer, sizeof(buffer), &length);
+    if (count <= 0) { *readable = 0; return -1; }
+    *readable = 1;
+    char needle[MAPLESU_L3_MARKER_MAX];
+    const int wrote = snprintf(needle, sizeof(needle), MAPLESU_L3_ARM_MARKER_FMT, owner_uid);
+    if (wrote <= 0 || (size_t)wrote >= sizeof(needle)) return -1;
+    int hits = 0;
+    for (size_t at = 0; at + (size_t)wrote <= length; ++at) {
+        if (buffer[at] == 'm' && !memcmp(buffer + at, needle, (size_t)wrote)) ++hits;
+    }
+    return hits;
+}
+
+static int l3_wait_for_arm_growth(unsigned int owner_uid, int before) {
+    const int budget = MAPLESU_L3_MARKER_WAIT_MS * 1000 / MAPLESU_L3_MARKER_POLL_USEC;
+    for (int attempt = 0; attempt < budget; ++attempt) {
+        int readable = 0;
+        const int now = l3_count_arm_markers(owner_uid, &readable);
+        if (readable && now > before) return 1;
+        usleep(MAPLESU_L3_MARKER_POLL_USEC);
+    }
+    return 0;
+}
+
+/* Arm the gate. Returns 0 only when the module acknowledged this call. The token
+ * reaches ksud through the environment (MAPLESU_L3_ENV_TOKEN), never through a
+ * log line: the kernel omits it by contract and klog_line_contains_token()
+ * redacts any line that would carry it. */
+static int arm_l3_gate(unsigned int owner_uid, unsigned long long token,
+                       const char **reason) {
+    *reason = MAPLESU_L3_REASON_ARM_REJECTED;
+
+    /* ARM is only accepted inside the permissive window. If policy is already back
+     * to enforcing the module refuses, and re-opening it here would be worse than
+     * reporting WINDOW_CLOSED. */
+    if (read_byte(MAPLESU_ENFORCE_PATH) != 0) {
+        *reason = MAPLESU_L3_REASON_WINDOW_CLOSED;
+        log_line("maplesu-dirtyfrag: l3: window closed (enforcing), ARM skipped\n");
+        return -1;
+    }
+
+    int readable_before = 0;
+    int before = l3_count_arm_markers(owner_uid, &readable_before);
+    if (before < 0) before = 0;
+
+    const unsigned int lo = (unsigned int)(token & 0xffffffffULL);
+    const unsigned int hi = (unsigned int)(token >> 32);
+    log_line("maplesu-dirtyfrag: l3: ARM owner=%u tokenDigits=%u\n",
+             owner_uid, (unsigned)MAPLESU_L3_TOKEN_DIGITS);
+
+    const long rc = (long)syscall(MAPLESU_NR_PRCTL, MAPLESU_L3_PR_SET_DUMPABLE,
+                                  MAPLESU_L3_OP_ARM, (unsigned long)lo,
+                                  (unsigned long)hi, (unsigned long)owner_uid);
+    const int call_errno = errno;
+    log_line("maplesu-dirtyfrag: l3: ARM rc=%ld errno=%d\n", rc, call_errno);
+
+    /* prctl() == 0 is necessary but never sufficient, so the decision is the
+     * marker, not this return value. */
+    if (!l3_wait_for_arm_growth(owner_uid, before)) {
+        int readable_after = 0;
+        (void)l3_count_arm_markers(owner_uid, &readable_after);
+        *reason = readable_after ? MAPLESU_L3_REASON_ARM_NOT_OBSERVED
+                                 : MAPLESU_L3_REASON_KLOG_UNAVAILABLE;
+        log_line("maplesu-dirtyfrag: l3: ARM not confirmed (%s)\n", *reason);
+        return -1;
+    }
+    *reason = NULL;
+    log_line("maplesu-dirtyfrag: l3: gate armed owner=%u\n", owner_uid);
+    return 0;
+}
+
+/* Load maplesu_l3.ko and arm it, from inside the permissive handover window. The
+ * module carries this device's exact vermagic (built from a contract derived from
+ * this Image), so init_module() runs with flags=0 and no force. */
+static int install_l3(const char *enforce_field, unsigned int owner_uid,
+                      unsigned long long *out_token, const char **out_reason) {
+    (void)enforce_field;
+    *out_token = 0;
+    *out_reason = MAPLESU_L3_REASON_NOT_EXERCISED;
+
+    const int dirfd = open(MAPLESU_ATTEMPT_DIRECTORY,
+                           O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dirfd < 0) {
+        *out_reason = MAPLESU_L3_REASON_STAGE_MISSING_LOCAL;
+        log_line("maplesu-dirtyfrag: l3: attempt dir unavailable errno=%d\n", errno);
+        return -1;
+    }
+    struct stat home;
+    if (fstat(dirfd, &home) != 0 || !S_ISDIR(home.st_mode) ||
+        home.st_uid < 10000 || home.st_uid >= 100000 || (home.st_mode & 0077)) {
+        close(dirfd);
+        *out_reason = MAPLESU_L3_REASON_INVALID;
+        log_line("maplesu-dirtyfrag: l3: attempt dir rejected\n");
+        return -1;
+    }
+
+    unsigned char *module = malloc(MAPLESU_L3_MODULE_LIMIT);
+    if (module == NULL) {
+        close(dirfd);
+        *out_reason = MAPLESU_L3_REASON_LOAD_FAILED;
+        return -1;
+    }
+    size_t size = 0;
+    if (l3_read_staged(dirfd, MAPLESU_L3_MODULE_FILE, module,
+                       MAPLESU_L3_MODULE_LIMIT, &size) != 0) {
+        free(module);
+        close(dirfd);
+        *out_reason = MAPLESU_L3_REASON_STAGE_MISSING_LOCAL;
+        log_line("maplesu-dirtyfrag: l3: no %s staged errno=%d\n",
+                 MAPLESU_L3_MODULE_FILE, errno);
+        return -1;
+    }
+    close(dirfd);
+
+    /* ELF envelope before the kernel sees it: a truncated or non-ELF stage must
+     * not reach init_module(), where the only answer is an errno. */
+    if (size < 64 || module[0] != 0x7f || module[1] != 'E' ||
+        module[2] != 'L' || module[3] != 'F') {
+        free(module);
+        *out_reason = MAPLESU_L3_REASON_INVALID;
+        log_line("maplesu-dirtyfrag: l3: stage is not an ELF (%u bytes)\n", (unsigned)size);
+        return -1;
+    }
+
+    log_line("maplesu-dirtyfrag: l3: loading %s bytes=%u\n",
+             MAPLESU_L3_MODULE_NAME, (unsigned)size);
+    const long rc = (long)syscall(MAPLESU_NR_INIT_MODULE, module, size, "");
+    const int load_error = errno;
+    free(module);
+
+    if (rc != 0) {
+        *out_reason = MAPLESU_L3_REASON_LOAD_FAILED;
+        log_line("maplesu-dirtyfrag: l3: init_module rc=%ld errno=%d\n", rc, load_error);
+        return -1;
+    }
+    if (!l3_proc_modules_has(MAPLESU_L3_MODULE_NAME)) {
+        *out_reason = MAPLESU_L3_REASON_LOAD_FAILED;
+        log_line("maplesu-dirtyfrag: l3: loaded but absent from /proc/modules\n");
+        return -1;
+    }
+    log_line("maplesu-dirtyfrag: l3: loaded name=%s\n", MAPLESU_L3_MODULE_NAME);
+
+    /* Token: 64 random bits. /dev/urandom is the only source; a failure aborts
+     * rather than falling back to a weak one. */
+    unsigned long long token = 0;
+    {
+        const int random_fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        if (random_fd >= 0) {
+            unsigned char raw[8] = {0};
+            const ssize_t got = read(random_fd, raw, sizeof(raw));
+            close(random_fd);
+            if (got == (ssize_t)sizeof(raw)) {
+                for (size_t i = 0; i < sizeof(raw); ++i) token = (token << 8) | raw[i];
+            }
+        }
+    }
+    if (token == 0) {
+        *out_reason = MAPLESU_L3_REASON_ARM_REJECTED;
+        log_line("maplesu-dirtyfrag: l3: token generation failed\n");
+        return -1;
+    }
+
+    const char *reason = NULL;
+    if (arm_l3_gate(owner_uid, token, &reason) != 0) {
+        *out_reason = reason != NULL ? reason : MAPLESU_L3_REASON_ARM_REJECTED;
+        return -1;
+    }
+    *out_token = token;
+    *out_reason = NULL;
+    return 0;
 }
 
 /*
@@ -4576,6 +4846,41 @@ int main(int argc, char **argv) {
         if (field_count == 8 && fields[7] != NULL && fields[7][0] == '/')
             return ksu_handoff(fields[7], fields[6]);
         log_line("maplesu-dirtyfrag: use-ksu requested without a staged daemon\n");
+    }
+    /*
+     * L3 route: load the resident credential gate and arm it, then hand the token
+     * to the KernelSU daemon so it can drive the gate instead of the exploit.
+     *
+     * This is the order the architecture requires. maplesu_root.ko (already
+     * loaded by the exploit) only opened the permissive window and exec'd this
+     * helper; the module ksud actually talks to is maplesu_l3.ko, and it must be
+     * resident and armed before ksud starts. Loading it later would leave ksud
+     * with no gate to drive, which is exactly the -19998 / channelError the
+     * manager used to report.
+     *
+     * The token never goes into argv: it is exported as MAPLESU_L3_ENV_TOKEN so
+     * the daemon inherits it through the environment, which is the only carrier
+     * B1 sanctions besides the two evidence records.
+     */
+    if (access(MAPLESU_USE_L3, F_OK) == 0) {
+        log_line("maplesu-dirtyfrag: l3 route selected\n");
+        unsigned long long token = 0;
+        const char *reason = NULL;
+        const int armed = install_l3(fields[6], home.st_uid, &token, &reason);
+        if (armed != 0) {
+            /* Fail closed: no gate means the daemon has nothing to talk to, so
+             * report it and fall through to the ordinary product route rather
+             * than pretending the gate exists. */
+            log_line("maplesu-dirtyfrag: l3 not armed (%s), continuing without gate\n",
+                     reason != NULL ? reason : "NOT_ARMED");
+        } else {
+            char encoded[24];
+            snprintf(encoded, sizeof(encoded), "%016llx", token);
+            if (setenv(MAPLESU_L3_ENV_TOKEN, encoded, 1) != 0)
+                log_line("maplesu-dirtyfrag: l3 token export failed errno=%d\n", errno);
+            else
+                log_line("maplesu-dirtyfrag: l3 token exported to the daemon env\n");
+        }
     }
     /*
      * In-kernel root route (manual 4.2 / W2). The App marks this route only when it
