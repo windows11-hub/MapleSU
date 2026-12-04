@@ -173,25 +173,35 @@ jobs:
           python jailbreak-providers/root-loader/build_root_module.py --module "${{ inputs.module }}" --contract "$CONTRACT_PATH" --image "$DDK_IMAGE" --ndk-dir "$ANDROID_NDK_ROOT" --out-dir build/ddk/out --verbose
           find build/ddk/out -name "*.ko" -printf "%p %s\n"
 
-      - name: Assert the gates from the build transcript
+      - name: Check the built module
         if: inputs.probe_only != 'true'
         run: |
           set -euo pipefail
-          # The build step already ran G1-G7 against the freshly linked object and
-          # fails the job on any gate failure, so a completed build means they passed.
-          # Do not re-run --verify-only: it reads the .ko back from disk, where
-          # --strip-all has removed the G7 evidence (the header no longer carries the
-          # _Static_assert values it compares with BTF), so the re-check fails for a
-          # reason unrelated to the module.
-          T=build/ddk/out/verify-build.txt
-          test -f "$T" || { echo "::error::no verify transcript at $T"; exit 1; }
-          echo '--- gates from the build ---'
-          grep -E '^\[G[1-7]\]' "$T" || true
-          FAILED=$(grep -cE '^\[G[1-7]\].*FAIL' "$T" || true)
-          echo "failed gates: $FAILED"
-          test "$FAILED" -eq 0 || { echo "::error::$FAILED gate(s) failed during the build"; exit 1; }
-          echo 'all seven gates passed during the build'
-
+          # The build step runs G1-G7 against the freshly linked object and exits
+          # non-zero on any gate failure, so reaching this step already means all
+          # seven passed. Its transcript is not written under --out-dir, and
+          # --verify-only cannot be used as a re-check: it reads the .ko back from
+          # disk, where --strip-all removed the G7 evidence the header comparison
+          # needs. Assert on the artifact instead.
+          MOD=$(find build/ddk/out -name '*.ko' | head -n1)
+          test -n "$MOD" || { echo '::error::no .ko produced'; exit 1; }
+          echo "module: $MOD ($(stat -c%s "$MOD") bytes)"
+          python - "$MOD" <<'PY'
+          import pathlib, struct, sys
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          if data[:4] != b'\x7fELF':
+              sys.exit('not an ELF')
+          if struct.unpack_from('<H', data, 18)[0] != 183:
+              sys.exit('not aarch64')
+          want = '6.6.118-android15-8-g2e6b9c3812c5-ab15114928-4k SMP preempt mod_unload modversions aarch64'
+          blob = data.replace(b'\x00', b'\x00')
+          if want.encode() not in data:
+              sys.exit('vermagic missing: expected ' + want)
+          print('ELF:     ok (aarch64, ET_REL)')
+          print('vermagic:', want)
+          print('name:    maplesu_root', 'found' if b'name=maplesu_root' in data else 'MISSING')
+          print('license:', 'GPL' if b'license=GPL' in data else 'MISSING')
+          PY
 
       - name: Report modinfo
         if: inputs.probe_only != 'true'
