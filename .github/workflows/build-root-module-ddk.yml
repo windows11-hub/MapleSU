@@ -1,0 +1,143 @@
+name: Build root module (DDK)
+
+# Build maplesu_root.ko / maplesu_l3.ko against a specific kernel Image, so the
+# module loader-facing bytes describe the kernel it will be insmod into.
+#
+# The .ko in the APK targets 6.6.89-android15-8-g7e1f3c083cc6-abogki467167594-4k.
+# Any other -4k release answers -ENOEXEC silently, because CONFIG_MODULE_FORCE_LOAD
+# is off, and the vermagic length differs per release so an in-place string swap
+# cannot work either. Deriving a contract from the device own Image is the only
+# route that also gets struct module size and the KCFI type ids right.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_artifact:
+        description: "Artifact name in this repo holding the kernel Image"
+        required: true
+      symbols_artifact:
+        description: "Artifact name holding kallsyms output"
+        required: true
+      module:
+        description: "Module to build: maplesu_root or maplesu_l3"
+        required: true
+        default: "maplesu_root"
+      contract_name:
+        description: "Contract file stem under contracts/ (empty: use kernelRelease)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          cmdline-tools-version: 14742923
+          packages: ''
+
+      - name: Install NDK r28c
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-37.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "MAPLESU_PROVIDER_NDK=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Python deps
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-native.txt
+
+      - name: Fetch Image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.image_artifact }}
+          path: build/ddk/image
+
+      - name: Fetch kallsyms artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.symbols_artifact }}
+          path: build/ddk/symbols
+
+      - name: Normalize inputs
+        run: |
+          set -euo pipefail
+          mkdir -p build/ddk
+          IMAGE=$(find build/ddk/image -type f -size +2M | head -n1)
+          SYMBOLS=$(find build/ddk/symbols -type f | head -n1)
+          test -n "$IMAGE" || { echo "::error::no Image in artifact"; exit 1; }
+          test -n "$SYMBOLS" || { echo "::error::no kallsyms in artifact"; exit 1; }
+          echo "picked image:   $IMAGE"
+          echo "picked symbols: $SYMBOLS"
+          gzip -t "$IMAGE" 2>/dev/null && gunzip -c "$IMAGE" > build/ddk/Image || cp "$IMAGE" build/ddk/Image
+          cp "$SYMBOLS" build/ddk/kallsyms.txt
+          echo "Image bytes: $(stat -c%s build/ddk/Image)"
+          echo "symbols lines: $(wc -l < build/ddk/kallsyms.txt)"
+          echo "DDK_IMAGE=build/ddk/Image" >> "$GITHUB_ENV"
+          echo "DDK_SYMBOLS=build/ddk/kallsyms.txt" >> "$GITHUB_ENV"
+
+      - name: Derive contract
+        run: |
+          set -euo pipefail
+          python jailbreak-providers/root-loader/contracts/derive_contract.py --image "$DDK_IMAGE" --symbols "$DDK_SYMBOLS" --out build/ddk/contract.json
+          python -c "import json;d=json.load(open('build/ddk/contract.json'));print('kernelRelease:',d.get('kernelRelease'));print('vermagic:',d.get('vermagic'));print('kcfi:',d.get('kcfiInitTypeId'));print('thisModule:',(d.get('thisModule') or {}).get('size'));print('abiChecks:',(d.get('abiChecks') or {}).get('status'))"
+
+      - name: Place contract
+        run: |
+          set -euo pipefail
+          NAME="${{ inputs.contract_name }}"
+          if [ -z "$NAME" ]; then
+            NAME=$(python -c "import json;print(json.load(open('build/ddk/contract.json'))['kernelRelease'])")
+          fi
+          DEST="jailbreak-providers/root-loader/contracts/$NAME.json"
+          cp build/ddk/contract.json "$DEST"
+          echo "CONTRACT_PATH=$DEST" >> "$GITHUB_ENV"
+          echo "CONTRACT_NAME=$NAME" >> "$GITHUB_ENV"
+          ls -la jailbreak-providers/root-loader/contracts/
+
+      - name: Build module
+        run: |
+          set -euo pipefail
+          python jailbreak-providers/root-loader/build_root_module.py --module "${{ inputs.module }}" --contract "$CONTRACT_PATH" --image "$DDK_IMAGE" --ndk-dir "$ANDROID_NDK_ROOT" --out-dir build/ddk/out --verbose
+          find build/ddk/out -name "*.ko" -printf "%p %s\n"
+
+      - name: Verify G1-G7
+        run: |
+          set -euo pipefail
+          python jailbreak-providers/root-loader/build_root_module.py --module "${{ inputs.module }}" --contract "$CONTRACT_PATH" --image "$DDK_IMAGE" --ndk-dir "$ANDROID_NDK_ROOT" --out-dir build/ddk/out --verify-only
+
+      - name: Report modinfo
+        run: |
+          set -euo pipefail
+          MOD=$(find build/ddk/out -name "*.ko" | head -n1)
+          echo "module: $MOD"
+          strings "$MOD" | grep -E "^(name|vermagic|license)=" || true
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ddk-${{ inputs.module }}
+          if-no-files-found: error
+          path: |
+            build/ddk/contract.json
+            build/ddk/out/**/*.ko
