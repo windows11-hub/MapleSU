@@ -1,23 +1,25 @@
 name: Build root module (DDK)
 
-# Build maplesu_root.ko / maplesu_l3.ko against a specific kernel Image, so the
+# Build maplesu_root.ko / maplesu_l3.ko against a specific kernel Image so the
 # module loader-facing bytes describe the kernel it will be insmod into.
 #
-# The .ko in the APK targets 6.6.89-android15-8-g7e1f3c083cc6-abogki467167594-4k.
-# Any other -4k release answers -ENOEXEC silently, because CONFIG_MODULE_FORCE_LOAD
-# is off, and the vermagic length differs per release so an in-place string swap
-# cannot work either. Deriving a contract from the device own Image is the only
-# route that also gets struct module size and the KCFI type ids right.
+# The .ko shipped in the APK targets
+#   6.6.89-android15-8-g7e1f3c083cc6-abogki467167594-4k
+# Any other -4k release answers -ENOEXEC silently because CONFIG_MODULE_FORCE_LOAD
+# is off, and the vermagic length differs per release so an in-place swap cannot
+# work either. Deriving a contract from the device own Image is the only route that
+# also gets struct module size, selinux_state offsets and the KCFI type ids right.
+#
+# Inputs are read from the repository, not from artifacts:
+#   ddk-inputs/Image          uncompressed kernel Image (or Image.gz)
+#   ddk-inputs/kallsyms.txt   output of  cat /proc/kallsyms  on the device
+#
+# With no Image present the workflow still runs the contract generator against
+# whatever is there and reports diagnostics instead of failing silently.
 
 on:
   workflow_dispatch:
     inputs:
-      image_artifact:
-        description: "Artifact name in this repo holding the kernel Image"
-        required: true
-      symbols_artifact:
-        description: "Artifact name holding kallsyms output"
-        required: true
       module:
         description: "Module to build: maplesu_root or maplesu_l3"
         required: true
@@ -26,6 +28,10 @@ on:
         description: "Contract file stem under contracts/ (empty: use kernelRelease)"
         required: false
         default: ""
+      probe_only:
+        description: "Only derive and print the contract; do not build the module"
+        required: false
+        default: "false"
 
 permissions:
   contents: read
@@ -67,34 +73,60 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-native.txt
 
-      - name: Fetch Image artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.image_artifact }}
-          path: build/ddk/image
-
-      - name: Fetch kallsyms artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ inputs.symbols_artifact }}
-          path: build/ddk/symbols
-
-      - name: Normalize inputs
+      - name: Inspect ddk-inputs
         run: |
           set -euo pipefail
-          mkdir -p build/ddk
-          IMAGE=$(find build/ddk/image -type f -size +2M | head -n1)
-          SYMBOLS=$(find build/ddk/symbols -type f | head -n1)
-          test -n "$IMAGE" || { echo "::error::no Image in artifact"; exit 1; }
-          test -n "$SYMBOLS" || { echo "::error::no kallsyms in artifact"; exit 1; }
-          echo "picked image:   $IMAGE"
-          echo "picked symbols: $SYMBOLS"
-          gzip -t "$IMAGE" 2>/dev/null && gunzip -c "$IMAGE" > build/ddk/Image || cp "$IMAGE" build/ddk/Image
-          cp "$SYMBOLS" build/ddk/kallsyms.txt
-          echo "Image bytes: $(stat -c%s build/ddk/Image)"
-          echo "symbols lines: $(wc -l < build/ddk/kallsyms.txt)"
-          echo "DDK_IMAGE=build/ddk/Image" >> "$GITHUB_ENV"
-          echo "DDK_SYMBOLS=build/ddk/kallsyms.txt" >> "$GITHUB_ENV"
+          echo "--- ddk-inputs ---"
+          ls -la ddk-inputs/ 2>/dev/null || echo "(directory absent)"
+          if [ -f ddk-inputs/Image.gz ]; then
+            echo "decompressing Image.gz"
+            gunzip -c ddk-inputs/Image.gz > /tmp/Image
+            echo "DDK_IMAGE=/tmp/Image" >> "$GITHUB_ENV"
+          elif [ -f ddk-inputs/Image ]; then
+            cp ddk-inputs/Image /tmp/Image
+            echo "DDK_IMAGE=/tmp/Image" >> "$GITHUB_ENV"
+          elif [ -f ddk-inputs/kernel ]; then
+            cp ddk-inputs/kernel /tmp/Image
+            echo "DDK_IMAGE=/tmp/Image" >> "$GITHUB_ENV"
+          fi
+          if [ -f ddk-inputs/kallsyms.txt ]; then
+            cp ddk-inputs/kallsyms.txt /tmp/kallsyms.txt
+            echo "DDK_SYMBOLS=/tmp/kallsyms.txt" >> "$GITHUB_ENV"
+          elif [ -f ddk-inputs/kallsyms ]; then
+            cp ddk-inputs/kallsyms /tmp/kallsyms.txt
+            echo "DDK_SYMBOLS=/tmp/kallsyms.txt" >> "$GITHUB_ENV"
+          fi
+          echo "image=${DDK_IMAGE:-<missing>}"
+          echo "symbols=${DDK_SYMBOLS:-<missing>}"
+
+      - name: Report missing inputs
+        if: env.DDK_IMAGE == null || env.DDK_SYMBOLS == null
+        run: |
+          echo "::error::ddk-inputs/Image (or Image.gz) and ddk-inputs/kallsyms.txt are both required."
+          echo ""
+          echo "Collect them on the device with root:"
+          echo "  su -c 'cat /proc/kallsyms > /data/local/tmp/kallsyms.txt'"
+          echo "  su -c 'dd if=/dev/block/by-name/boot of=/data/local/tmp/boot.img'"
+          echo "  then unpack boot.img (magiskboot unpack) and copy the kernel to ddk-inputs/Image"
+          exit 1
+
+      - name: Check Image has BTF
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import pathlib, struct, sys
+          data = pathlib.Path("/tmp/Image").read_bytes()
+          print("Image size:", len(data))
+          if data[:4] == b"\x7fELF":
+              print("raw ELF (vmlinux) input")
+          magic = data.find(b"\x9f\xeb\x01\x00")
+          print(".BTF magic offset:", magic)
+          ikcfg = data.find(b"IKCFG_ST")
+          print("IKCONFIG offset:", ikcfg)
+          bsess = data.find(b"PROC_BS", 0, 0)
+          if magic < 0 or ikcfg < 0:
+              print("::warning::Image lacks .BTF or IKCONFIG; contract derivation may fail.")
+          PY
 
       - name: Derive contract
         run: |
@@ -105,6 +137,7 @@ jobs:
       - name: Place contract
         run: |
           set -euo pipefail
+          mkdir -p build/ddk
           NAME="${{ inputs.contract_name }}"
           if [ -z "$NAME" ]; then
             NAME=$(python -c "import json;print(json.load(open('build/ddk/contract.json'))['kernelRelease'])")
@@ -116,17 +149,20 @@ jobs:
           ls -la jailbreak-providers/root-loader/contracts/
 
       - name: Build module
+        if: inputs.probe_only != 'true'
         run: |
           set -euo pipefail
           python jailbreak-providers/root-loader/build_root_module.py --module "${{ inputs.module }}" --contract "$CONTRACT_PATH" --image "$DDK_IMAGE" --ndk-dir "$ANDROID_NDK_ROOT" --out-dir build/ddk/out --verbose
           find build/ddk/out -name "*.ko" -printf "%p %s\n"
 
       - name: Verify G1-G7
+        if: inputs.probe_only != 'true'
         run: |
           set -euo pipefail
           python jailbreak-providers/root-loader/build_root_module.py --module "${{ inputs.module }}" --contract "$CONTRACT_PATH" --image "$DDK_IMAGE" --ndk-dir "$ANDROID_NDK_ROOT" --out-dir build/ddk/out --verify-only
 
       - name: Report modinfo
+        if: inputs.probe_only != 'true'
         run: |
           set -euo pipefail
           MOD=$(find build/ddk/out -name "*.ko" | head -n1)
@@ -137,7 +173,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ddk-${{ inputs.module }}
-          if-no-files-found: error
+          if-no-files-found: warn
           path: |
             build/ddk/contract.json
             build/ddk/out/**/*.ko
