@@ -59,12 +59,14 @@ jobs:
           # -fsyntax-only first: it reports every error in the file without needing
           # the Android framework headers a full link would pull in.
           "$CC" -fsyntax-only -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+            -I jailbreak-providers/lease/src \
             -Wno-sign-compare -Wno-missing-field-initializers \
             jailbreak-providers/dirtyfrag/adapter/bootstrap.c
           echo "syntax: OK"
           # Then a real object, to prove the syscall/SYS_* asserts and the inline
           # asm in the file survive code generation, not just parsing.
           "$CC" -c -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+            -I jailbreak-providers/lease/src \
             -Wno-sign-compare -Wno-missing-field-initializers \
             jailbreak-providers/dirtyfrag/adapter/bootstrap.c \
             -o build/adapter/bootstrap.o
