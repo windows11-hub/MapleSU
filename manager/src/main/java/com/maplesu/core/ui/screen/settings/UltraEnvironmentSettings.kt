@@ -1120,6 +1120,12 @@ fun UltraEnvironmentInstallCardMiuix(panel: UltraEnvironmentInstallPanel, onOpen
                 enabled = !panel.busy,
                 modifier = Modifier.heightIn(min = 48.dp),
             )
+            MiuixTextButton(
+                text = stringResource(R.string.ultra_sdk_hotload_action),
+                onClick = { panel.hotload() },
+                enabled = !panel.busy,
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
         }
     }
 }
@@ -1142,6 +1148,10 @@ fun UltraEnvironmentInstallCardMaterial(panel: UltraEnvironmentInstallPanel, onO
                 MaterialTextButton(onClick = { panel.install() }, enabled = !panel.busy,
                     modifier = Modifier.heightIn(min = 48.dp)) {
                     MaterialText(installActionLabel(panel))
+                }
+                MaterialTextButton(onClick = { panel.hotload() }, enabled = !panel.busy,
+                    modifier = Modifier.heightIn(min = 48.dp)) {
+                    MaterialText(stringResource(R.string.ultra_sdk_hotload_action))
                 }
             }
         }
