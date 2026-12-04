@@ -456,4 +456,11 @@
     <string name="ultra_sdk_install_action">安装 / 升级</string>
     <string name="ultra_sdk_install_submitted">已提交 SDK 安装，重启后将自动继续完成。</string>
     <string name="su_retry_saved_authorization">重新应用已保存授权</string>
+    <string name="ultra_sdk_hotload_title">热加载 SDK</string>
+    <string name="ultra_sdk_hotload_summary">借用当前越狱的临时 root，就地装载随包内核模块。不写启动分区、不重启设备，装载完成后重启 zygote 让授权通道生效。每次开机需执行一次。</string>
+    <string name="ultra_sdk_hotload_action">热加载</string>
+    <string name="ultra_sdk_hotload_confirm_title">热加载 SDK</string>
+    <string name="ultra_sdk_hotload_confirm_message">把随包 SDK 内核模块装载进当前运行的内核。不触碰启动分区、不重启设备；zygote 会重启，已有授权与模块保留。需要先越狱成功。</string>
+    <string name="ultra_sdk_hotload_submitted">SDK 已热加载</string>
+    <string name="ultra_sdk_hotload_refused">热加载被拒绝，请检查越狱 root 与当前模式</string>
 </resources>
