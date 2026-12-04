@@ -446,4 +446,11 @@
     <string name="ultra_sdk_install_action">Install / upgrade</string>
     <string name="ultra_sdk_install_submitted">SDK installation submitted. Setup will continue automatically after restart.</string>
     <string name="su_retry_saved_authorization">Retry saved authorization</string>
+    <string name="ultra_sdk_hotload_title">SDK hot load</string>
+    <string name="ultra_sdk_hotload_summary">Loads the bundled SDK kernel module through the current jailbreak root, in place. Does not write the boot partition and does not reboot; reinstalls zygote so the authorization channel starts working. Run it once per boot.</string>
+    <string name="ultra_sdk_hotload_action">Hot load</string>
+    <string name="ultra_sdk_hotload_confirm_title">Hot load SDK</string>
+    <string name="ultra_sdk_hotload_confirm_message">Load the bundled SDK kernel module into the running kernel. The boot partition is not touched and the device is not rebooted; zygote restarts and existing authorizations and modules are preserved. Requires a successful jailbreak.</string>
+    <string name="ultra_sdk_hotload_submitted">SDK hot loaded</string>
+    <string name="ultra_sdk_hotload_refused">Hot load refused; check the jailbreak root and mode</string>
 </resources>
