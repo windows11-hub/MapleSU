@@ -131,6 +131,7 @@ jobs:
       - name: Derive contract
         run: |
           set -euo pipefail
+          mkdir -p build/ddk
           python jailbreak-providers/root-loader/contracts/derive_contract.py --image "$DDK_IMAGE" --symbols "$DDK_SYMBOLS" --out build/ddk/contract.json
           python -c "import json;d=json.load(open('build/ddk/contract.json'));print('kernelRelease:',d.get('kernelRelease'));print('vermagic:',d.get('vermagic'));print('kcfi:',d.get('kcfiInitTypeId'));print('thisModule:',(d.get('thisModule') or {}).get('size'));print('abiChecks:',(d.get('abiChecks') or {}).get('status'))"
 
