@@ -978,6 +978,21 @@ class UltraEnvironmentInstallPanel internal constructor(
      * 前置条件：必须已经越狱成功（存在活跃的 root lease）。没有 root 时装载会失败，
      * 错误会原样带到 [detail] 供诊断。
      */
+    /**
+     * 热加载 SDK：不写启动分区、不重启设备，就地装载内核模块。
+     *
+     * 与 [install] 的唯一区别是部署模式。两者都走 [UltraEnvironmentUpgrade.installBundled]，
+     * 而部署模式由 [dev.maplesu.manager.runtime.ultra.UltraEnvironmentInstaller.portOf]
+     * 按 Intent 决定：本构建把它从 Boot 改成了 HotLoad，因此这个入口和 [install] 一样
+     * 不会触碰 boot/init_boot 分区。
+     *
+     * 单独开一个入口，是为了让「用越狱拿到的临时 root 就地装载」这件事在界面上可识别、
+     * 可重试，而不是混在需要重启的安装流程里。前置条件是已经越狱成功；没有 root 时
+     * 装载会失败，错误原样带入 [detail] 供诊断。
+     *
+     * 每次开机都要重新执行一次：HotLoad 的装载只在本 boot 内有效，SDK 会在装载完成后
+     * 重启 zygote 让授权通道生效，但不会持久化到启动镜像。
+     */
     fun hotload() {
         if (busy) return
         refreshJob?.cancel()
@@ -989,20 +1004,20 @@ class UltraEnvironmentInstallPanel internal constructor(
             try {
                 val (result, failureReason) = runUltraEnvironmentAction {
                     runInterruptible(Dispatchers.IO) {
-                        val result = UltraEnvironmentHotLoad.install(context)
-                        result to UltraEnvironmentHotLoad.lastFailureReason
+                        val result = UltraEnvironmentUpgrade.installBundled(context)
+                        result to UltraEnvironmentUpgrade.lastFailureReason
                     }
                 }
                 val summary = context.getString(when (result) {
-                    UltraEnvironmentHotLoad.Result.SUBMITTED -> R.string.ultra_sdk_hotload_submitted
-                    UltraEnvironmentHotLoad.Result.FAILED -> R.string.ui_d_env_install_failed
-                    UltraEnvironmentHotLoad.Result.REFUSED -> R.string.ultra_sdk_hotload_refused
+                    UltraEnvironmentUpgrade.Result.SUBMITTED -> R.string.ultra_sdk_hotload_submitted
+                    UltraEnvironmentUpgrade.Result.FAILED -> R.string.ui_d_env_install_failed
+                    UltraEnvironmentUpgrade.Result.REFUSED -> R.string.ultra_sdk_hotload_refused
                 })
-                readiness = if (result == UltraEnvironmentHotLoad.Result.SUBMITTED)
+                readiness = if (result == UltraEnvironmentUpgrade.Result.SUBMITTED)
                     UltraEnvironmentInstallReadiness.NotChecked else UltraEnvironmentInstallReadiness.Unavailable
                 message = null
-                detail = failureReason.takeUnless { result == UltraEnvironmentHotLoad.Result.SUBMITTED }
-                if (result != UltraEnvironmentHotLoad.Result.SUBMITTED) {
+                detail = failureReason.takeUnless { result == UltraEnvironmentUpgrade.Result.SUBMITTED }
+                if (result != UltraEnvironmentUpgrade.Result.SUBMITTED) {
                     OperationErrors.report("SDK热加载", UltraSdkLogging.redact(
                         listOfNotNull(summary, detail).joinToString("\n")))
                 }
