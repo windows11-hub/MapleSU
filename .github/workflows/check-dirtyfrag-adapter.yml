@@ -1,0 +1,88 @@
+name: Check dirtyfrag adapter
+
+# Compile the privileged bootstrap on its own.
+#
+# jailbreak-providers/dirtyfrag/adapter/bootstrap.c is the process the exploit execs
+# inside the permissive window; it is plain C against bionic, no Android framework. A
+# syntax or missing-symbol error there only shows up on a device, in a log nobody
+# reads until the run has already failed. This compiles it for arm64-v8a with the
+# same NDK the product uses, so the check happens here instead.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "jailbreak-providers/dirtyfrag/adapter/**"
+      - "jailbreak-providers/dirtyfrag/adapter.cmake"
+      - ".github/workflows/check-dirtyfrag-adapter.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          cmdline-tools-version: 14742923
+          packages: ''
+
+      - name: Install NDK r28c
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;28.2.13676358"
+          echo "NDK=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Show what the file is
+        run: |
+          set -euo pipefail
+          F=jailbreak-providers/dirtyfrag/adapter/bootstrap.c
+          echo "lines: $(wc -l < $F)"
+          echo "bytes: $(stat -c%s $F)"
+          grep -n "MAPLESU_USE_L3\|install_l3\|arm_l3_gate" "$F" | head -20
+
+      - name: Compile bootstrap.c for arm64-v8a
+        run: |
+          set -euo pipefail
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
+          test -x "$CC" || { echo "::error::compiler missing at $CC"; ls "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin" | head -30; exit 1; }
+          mkdir -p build/adapter
+          # -fsyntax-only first: it reports every error in the file without needing
+          # the Android framework headers a full link would pull in.
+          "$CC" -fsyntax-only -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+            -Wno-sign-compare -Wno-missing-field-initializers \
+            jailbreak-providers/dirtyfrag/adapter/bootstrap.c
+          echo "syntax: OK"
+          # Then a real object, to prove the syscall/SYS_* asserts and the inline
+          # asm in the file survive code generation, not just parsing.
+          "$CC" -c -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+            -Wno-sign-compare -Wno-missing-field-initializers \
+            jailbreak-providers/dirtyfrag/adapter/bootstrap.c \
+            -o build/adapter/bootstrap.o
+          echo "object: $(stat -c%s build/adapter/bootstrap.o) bytes"
+          file build/adapter/bootstrap.o
+
+      - name: Report the new route
+        run: |
+          set -euo pipefail
+          F=jailbreak-providers/dirtyfrag/adapter/bootstrap.c
+          echo "--- L3 route wiring ---"
+          grep -n -A4 'MAPLESU_USE_L3, F_OK' "$F" || echo "::error::L3 route not found"
+          echo "--- ARM call ---"
+          grep -n -B2 -A6 'MAPLESU_L3_OP_ARM' "$F" | head -40
+
+      - name: Upload the object
+        uses: actions/upload-artifact@v4
+        with:
+          name: dirtyfrag-adapter-object
+          if-no-files-found: error
+          path: build/adapter/bootstrap.o
