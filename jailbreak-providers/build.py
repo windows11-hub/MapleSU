@@ -173,39 +173,69 @@ def ir_specs(report):
 def resolve_root_contract(explicit):
     """Which contract the injected module is built against.
 
-    One build injects exactly one family's module, so the choice must be explicit once
-    more than one contract exists; a silent pick would ship a module whose vermagic
-    belongs to another kernel.
+    One build injects exactly one module, so the choice has to be explicit here. It is
+    made by deciding what this build is *for*: a device whose kernel Image was supplied
+    under ddk-inputs/. That Image is the only one in the tree describing hardware this
+    APK will actually run on, so the contract derived from it wins outright.
+
+    Falling back to a stock release would ship a module whose vermagic belongs to a
+    different kernel. That is not a cosmetic mismatch: with CONFIG_MODULE_FORCE_LOAD
+    off the kernel answers -ENOEXEC and prints nothing, so the failure would look like
+    a dead exploit rather than a wrong module.
     """
     if explicit:
         return explicit
     documents = sorted((ROOT / "root-loader" / "contracts").glob("*.json"))
+    if not documents:
+        raise SystemExit("no contracts under root-loader/contracts")
     if len(documents) == 1:
         return str(documents[0])
-    # Prefer a contract whose Image is actually in the tree: that is the only kind a
-    # module can be built from, and it is the one this build is meant to target. The
-    # reference contracts without an Image are kept for documentation and must not win
-    # this choice on alphabetical order alone.
-    buildable = []
+
+    parsed = []
     for candidate in documents:
         try:
             body = json.loads(candidate.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        image = body.get("imagePath")
-        if image and (REPO_ROOT / image).is_file():
-            buildable.append(candidate)
-    print("MAPLESU: contracts seen %d, buildable %s" % (len(documents), [c.name for c in buildable]))
+        parsed.append((candidate, body))
+
+    # 1. The device Image, if one was supplied. This is the whole point of the DDK
+    #    input directory: the operator says "build for this kernel".
+    device = [
+        candidate
+        for candidate, body in parsed
+        if (body.get("imagePath") or "").startswith("ddk-inputs/")
+        and (REPO_ROOT / body["imagePath"]).is_file()
+    ]
+    if len(device) == 1:
+        print("MAPLESU: root contract for the supplied device Image: %s" % device[0].name)
+        return str(device[0])
+    if len(device) > 1:
+        raise SystemExit(
+            "several contracts claim ddk-inputs/Images; keep one: "
+            + ", ".join(c.name for c in device))
+
+    # 2. Any other contract whose Image is present. The reference contracts ship with
+    #    their Images restored from the release inputs, so this is a real fallback,
+    #    not a dead branch.
+    buildable = [
+        candidate
+        for candidate, body in parsed
+        if body.get("imagePath")
+        and (REPO_ROOT / body["imagePath"]).is_file()
+    ]
     if len(buildable) == 1:
         return str(buildable[0])
+
+    # 3. Historical default, kept so a build with no device Image behaves as before.
     preferred = ROOT / "root-loader" / "contracts" / (
         "6.6.89-android15-8-g7e1f3c083cc6-abogki467167594-4k.json")
     if preferred in documents:
+        print("MAPLESU: no ddk-inputs contract; falling back to 6.6.89 reference")
         return str(preferred)
     pool = buildable or documents
-    raise SystemExit("several contracts exist; pass --root-contract: " +
-                     ", ".join(c.name for c in pool))
-
+    raise SystemExit("several contracts exist; pass --root-contract: "
+                     + ", ".join(c.name for c in pool))
 
 def build_root_product(output, ndk, report, contract=None):
     """Build the release-independent root module and record it for packaging.
