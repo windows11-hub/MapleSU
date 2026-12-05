@@ -1285,12 +1285,13 @@ def render_versions_section(contract, imports):
     for name in sorted(imports):
         record = by_name.get(name)
         if record is None:
-            # A contract derived before the CRC table existed carries none, and the
-            # upstream reference contracts for the other KMI families carry none
-            # either. A wrong guess is worse than no entry there: fall back to the
-            # empty placeholder, which check_version() skips, and let the gate below
-            # report that no CRC is claimed instead of failing the whole build.
-            return ""
+            # A contract derived before the CRC table existed can be missing a few
+            # entries (the reference contracts for the other KMI families carry no
+            # table at all). Writing an entry for a symbol whose CRC is unknown would
+            # be a guess that check_version() rejects; leaving that one symbol out
+            # keeps the rest truthful, and the gate below reports exactly which
+            # imports have no claim.
+            continue
         if len(name) >= 56:
             raise BuildError("import %r does not fit modversion_info.name[56]" % name)
         body.append("\t.long\t0x%08x" % record)
