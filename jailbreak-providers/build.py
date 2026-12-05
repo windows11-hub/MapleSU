@@ -195,6 +195,8 @@ def resolve_root_contract(explicit):
     for candidate in documents:
         try:
             body = json.loads(candidate.read_text(encoding="utf-8"))
+            if target_kmi is not None and kmi_of(body.get("kernelRelease") or "") != target_kmi:
+                continue
         except (OSError, ValueError):
             continue
         parsed.append((candidate, body))
@@ -605,6 +607,13 @@ if __name__ == "__main__":
         per_kmi = root_dir / "per-kmi"
         per_kmi.mkdir(parents=True, exist_ok=True)
         built_families = []
+        # Only the family the chosen contract targets is built here. The other
+        # contracts describe kernels this APK is not for, and several of them
+        # predate the CRC table, so their gates fail and the per-family loop - which
+        # treats a failure as "keep the stock payload" - still leaves a non-zero exit
+        # behind. Building one family keeps the exit code meaningful.
+        target_kmi = kmi_of(json.loads(Path(contract).read_text(encoding="utf-8"))
+                            .get("kernelRelease") or "")
         for candidate in sorted((ROOT / "root-loader" / "contracts").glob("*.json")):
             body = json.loads(candidate.read_text(encoding="utf-8"))
             kmi = kmi_of(body.get("kernelRelease") or "")
