@@ -314,6 +314,11 @@ _Static_assert(SYS_prctl == MAPLESU_NR_PRCTL,
 
 static int logs[2] = {-1, -1};
 
+/* Defined beside the JSON writers at the bottom; declared here so the stage-2
+ * refusal path can name its errno without moving that path. */
+static const char *hook_json_int_signed(int value, char *scratch, size_t capacity);
+static const char *maplesu_errno_name(int error);
+
 static void open_logs(void) {
     /* Readable by the App and by an observing shell: the privileged half starts
      * with /dev/null stdio, so this file is the only durable record and it must
@@ -3244,6 +3249,8 @@ static void hook_stage2(struct hook_state *state) {
         log_line("maplesu-hook: stage2 state=LOAD_FAILED rc=%d errno=%d "
                  "suGate=UNAVAILABLE reason=%s token=MA_HOOK_STAGE2_LOAD_FAILED\n",
                  rc, error, MAPLESU_L3_REASON_LOAD_FAILED);
+        log_line("maplesu-hook: stage2 refusal reason=%s\n",
+                 maplesu_errno_name(error));
         /* The kernel's reason, through the same bounded dump the rest of this file uses. */
         ir_dump_kernel_log("hook-stage2");
     }
@@ -3597,9 +3604,9 @@ static void hook_write_main_json(struct hook_state *state) {
         hook_json_int(state->enforce_before, before, sizeof(before)),
         state->enforce_before == 0 ? 1 : 0,
         state->stage2_state, state->stage2_path,
-        hook_json_int(state->stage2_rc, stage2_rc, sizeof(stage2_rc)),
-        hook_json_int(state->stage2_rc < 0 ? -1 : state->stage2_errno,
-                      stage2_errno, sizeof(stage2_errno)),
+        hook_json_int_signed(state->stage2_rc, stage2_rc, sizeof(stage2_rc)),
+        hook_json_int_signed(state->stage2_rc < 0 ? state->stage2_errno
+                             : state->stage2_errno, stage2_errno, sizeof(stage2_errno)),
         name_field,
         state->daemon_state, state->daemon_path,
         hook_json_int(state->daemon_pid < 0 ? -1 : (int)state->daemon_pid,
@@ -4943,4 +4950,35 @@ int main(int argc, char **argv) {
     (void)unlink("/dev/dfm6");
     log_line("maplesu-dirtyfrag: consumer exec failed errno=%d\n", exec_error);
     return fail_with("/dev/dfme2", 77, "consumer exec failed", fields[6]);
+}
+
+
+/* A number that may legitimately be negative.
+ *
+ * hook_json_int() turns every negative into null, which is right for a "never
+ * observed" field but wrong for stage2.rc/errno: finit_module() returns -1 on every
+ * refusal, so the two numbers a reader needs in order to tell a bad vermagic
+ * (-ENOEXEC) from an unsigned module (-EKEYREJECTED) from an already-resident one
+ * (-EEXIST) were both being erased, and every device report said rc:null errno:null. */
+static const char *hook_json_int_signed(int value, char *scratch, size_t capacity) {
+    snprintf(scratch, capacity, "%d", value);
+    return scratch;
+}
+
+/* What an in-kernel load refusal actually means, spelled out. */
+static const char *maplesu_errno_name(int error) {
+    switch (error) {
+    case 0:   return "OK";
+    case 1:   return "EPERM (not permitted in this domain)";
+    case 2:   return "ENOENT (image or symbol not found)";
+    case 8:   return "ENOEXEC (vermagic/ELF/modversions rejected)";
+    case 12:  return "ENOMEM (allocation failed)";
+    case 13:  return "EACCES (SELinux or file mode denied)";
+    case 17:  return "EEXIST (already resident)";
+    case 22:  return "EINVAL (malformed module image)";
+    case 38:  return "ENOSYS (module loading disabled)";
+    case 126: return "ENOKEY (signature key unavailable)";
+    case 129: return "EKEYREJECTED (signature rejected)";
+    default:  return "see include/uapi/asm-generic/errno*.h";
+    }
 }
