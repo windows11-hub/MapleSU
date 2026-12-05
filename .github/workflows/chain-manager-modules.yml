@@ -293,6 +293,17 @@ jobs:
             --no-daemon --no-build-cache --no-configuration-cache --max-workers=2 --console=plain --stacktrace
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Upload provider build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: provider-build-logs-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            **/build.log
+            **/jailbreakProviders/**/*.json
+            build/reports/problems/problems-report.html
+
       - name: Upload the manager
         uses: actions/upload-artifact@v4
         with:
