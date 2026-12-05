@@ -19,6 +19,12 @@ from verify_sources import verify
 
 ROOT = Path(__file__).resolve().parent
 PRODUCT_DIR = "jailbreak-product"
+# Contracts record imagePath relative to the *repository* root - that is how the
+# generator writes it and how every contract in the tree reads it - while ROOT below
+# is this package's own directory. Resolving an imagePath against ROOT never finds a
+# file, which silently disabled the per-KMI module build: it reported
+# "per-KMI modules for none" and packaged no device module at all.
+REPO_ROOT = ROOT.parent
 
 
 def sha(path):
@@ -187,7 +193,7 @@ def resolve_root_contract(explicit):
         except (OSError, ValueError):
             continue
         image = body.get("imagePath")
-        if image and (ROOT / image).is_file():
+        if image and (REPO_ROOT / image).is_file():
             buildable.append(candidate)
     if len(buildable) == 1:
         return str(buildable[0])
@@ -580,7 +586,7 @@ if __name__ == "__main__":
             # exist as documentation of the ABI; only contracts with their evidence
             # in the tree are built.
             declared_image = body.get("imagePath")
-            if not declared_image or not (ROOT / declared_image).is_file():
+            if not declared_image or not (REPO_ROOT / declared_image).is_file():
                 print("MAPLESU: skipping %s (no Image in tree)" % candidate.name)
                 continue
             command = [sys.executable,
@@ -588,8 +594,8 @@ if __name__ == "__main__":
                        "--ndk-dir", str(ndk), "--out-dir", str(per_kmi / kmi),
                        "--contract", str(candidate), "--quiet"]
             image = body.get("imagePath")
-            if image and (ROOT / image).is_file():
-                command += ["--image", str(ROOT / image)]
+            if image and (REPO_ROOT / image).is_file():
+                command += ["--image", str(REPO_ROOT / image)]
             if subprocess.run(command).returncode:
                 print("MAPLESU: module build failed for %s; keeping its stock payload"
                       % kmi)
