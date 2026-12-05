@@ -637,9 +637,18 @@ if __name__ == "__main__":
                 built_families.append(kmi)
         print("MAPLESU: per-KMI modules for " + (", ".join(built_families) or "none"))
 
-        rc = subprocess.run([sys.executable, str(ROOT / "root-loader" / "build_root_module.py"),
-                             "--ndk-dir", str(ndk), "--out-dir", str(root_dir),
-                             "--contract", contract, "--quiet"]).returncode
+        # The root module is built from the same contract, and that contract names the
+        # Image its ABI came from. Without --image the builder falls back to the
+        # imagePath *inside* the contract, which is a repository-relative path that
+        # does not exist under the manager build directory - the build then died in a
+        # FileNotFoundError after the module had already been assembled.
+        root_command = [sys.executable, str(ROOT / "root-loader" / "build_root_module.py"),
+                        "--ndk-dir", str(ndk), "--out-dir", str(root_dir),
+                        "--contract", contract, "--quiet"]
+        root_image = json.loads(Path(contract).read_text(encoding="utf-8")).get("imagePath")
+        if root_image and (REPO_ROOT / root_image).is_file():
+            root_command += ["--image", str(REPO_ROOT / root_image)]
+        rc = subprocess.run(root_command).returncode
         if rc:
             raise SystemExit(rc)
         release = json.loads((root_dir / "build.json").read_text(encoding="utf-8")).get(
