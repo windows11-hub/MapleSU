@@ -1397,7 +1397,24 @@
       "outside": 0
     },
     "method": "a symbol's export class is the range its __ksymtab_<name> entry address falls in; both bounds are the kernel's own linker symbols, so no heuristic is involved",
-    "contiguous": true
+    "crc": {
+      "__kcrctab": {
+        "start": 23879116,
+        "startHex": "0x16c5dcc",
+        "stop": 23892680,
+        "stopHex": "0x16c92c8",
+        "entries": 3391
+      },
+      "pairedEntryBytes": 12,
+      "method": "__kcrctab[i * 4] is the CRC of the symbol whose __ksymtab entry sits at <ksymtab start> + i * 12: both arrays are generated together, so the index is the key",
+      "__kcrctab_gpl": {
+        "start": 23892680,
+        "startHex": "0x16c92c8",
+        "stop": 23915120,
+        "stopHex": "0x16cea70",
+        "entries": 5610
+      }
+    }
   },
   "kcfiInitTypeId": "0x36b1c5a6",
   "kcfiProvenance": {
@@ -1483,7 +1500,8 @@
         "tsvLine": 79367,
         "tsvText": "23861692\tDATA\t__ksymtab_register_kprobe",
         "section": "__ksymtab_gpl",
-        "macro": "EXPORT_SYMBOL_GPL"
+        "macro": "EXPORT_SYMBOL_GPL",
+        "crc": 74633019
       },
       "gplOnly": true,
       "gplExpectationMatched": true
@@ -1507,7 +1525,8 @@
         "tsvLine": 80284,
         "tsvText": "23872696\tDATA\t__ksymtab_unregister_kprobe",
         "section": "__ksymtab_gpl",
-        "macro": "EXPORT_SYMBOL_GPL"
+        "macro": "EXPORT_SYMBOL_GPL",
+        "crc": 3950555629
       },
       "gplOnly": true,
       "gplExpectationMatched": true
@@ -1531,7 +1550,8 @@
         "tsvLine": 72139,
         "tsvText": "23774980\tDATA\t__ksymtab__printk",
         "section": "__ksymtab",
-        "macro": "EXPORT_SYMBOL"
+        "macro": "EXPORT_SYMBOL",
+        "crc": null
       },
       "gplOnly": false,
       "gplExpectationMatched": true
@@ -1555,7 +1575,8 @@
         "tsvLine": 72317,
         "tsvText": "23777116\tDATA\t__ksymtab_call_usermodehelper",
         "section": "__ksymtab",
-        "macro": "EXPORT_SYMBOL"
+        "macro": "EXPORT_SYMBOL",
+        "crc": null
       },
       "gplOnly": false,
       "gplExpectationMatched": true
@@ -1581,7 +1602,8 @@
         "tsvLine": 73746,
         "tsvText": "23794264\tDATA\t__ksymtab_memset",
         "section": "__ksymtab",
-        "macro": "EXPORT_SYMBOL"
+        "macro": "EXPORT_SYMBOL",
+        "crc": null
       }
     }
   ],
@@ -2693,7 +2715,8 @@
           "tsvLine": 79367,
           "tsvText": "23861692\tDATA\t__ksymtab_register_kprobe",
           "section": "__ksymtab_gpl",
-          "macro": "EXPORT_SYMBOL_GPL"
+          "macro": "EXPORT_SYMBOL_GPL",
+          "crc": 74633019
         },
         "kcfiPrefix": "0x13a1f3dd",
         "kcfiSignature": false,
@@ -2718,7 +2741,8 @@
           "tsvLine": 79368,
           "tsvText": "23861704\tDATA\t__ksymtab_register_kretprobe",
           "section": "__ksymtab_gpl",
-          "macro": "EXPORT_SYMBOL_GPL"
+          "macro": "EXPORT_SYMBOL_GPL",
+          "crc": 2785587038
         },
         "kcfiPrefix": "0x2fad54db",
         "kcfiSignature": false,
@@ -2743,7 +2767,8 @@
           "tsvLine": 80284,
           "tsvText": "23872696\tDATA\t__ksymtab_unregister_kprobe",
           "section": "__ksymtab_gpl",
-          "macro": "EXPORT_SYMBOL_GPL"
+          "macro": "EXPORT_SYMBOL_GPL",
+          "crc": 3950555629
         },
         "kcfiPrefix": "0xe1bd9118",
         "kcfiSignature": false,
@@ -2768,7 +2793,8 @@
           "tsvLine": 80285,
           "tsvText": "23872708\tDATA\t__ksymtab_unregister_kretprobe",
           "section": "__ksymtab_gpl",
-          "macro": "EXPORT_SYMBOL_GPL"
+          "macro": "EXPORT_SYMBOL_GPL",
+          "crc": 1609912977
         },
         "kcfiPrefix": "0xae060939",
         "kcfiSignature": false,
@@ -2793,7 +2819,8 @@
           "tsvLine": 72139,
           "tsvText": "23774980\tDATA\t__ksymtab__printk",
           "section": "__ksymtab",
-          "macro": "EXPORT_SYMBOL"
+          "macro": "EXPORT_SYMBOL",
+          "crc": null
         },
         "kcfiPrefix": "0xff4ef75c",
         "kcfiSignature": false,
@@ -2818,7 +2845,8 @@
           "tsvLine": 77365,
           "tsvText": "23837668\tDATA\t__ksymtab_copy_from_kernel_nofault",
           "section": "__ksymtab_gpl",
-          "macro": "EXPORT_SYMBOL_GPL"
+          "macro": "EXPORT_SYMBOL_GPL",
+          "crc": 1160883042
         },
         "kcfiPrefix": "0xb0319c9d",
         "kcfiSignature": false,
@@ -2848,7 +2876,8 @@
         "tsvLine": 74061,
         "tsvText": "23798044\tDATA\t__ksymtab_param_ops_ullong",
         "section": "__ksymtab",
-        "macro": "EXPORT_SYMBOL"
+        "macro": "EXPORT_SYMBOL",
+        "crc": null
       },
       "paramOpsAddress": {
         "address": 17565128,
@@ -3005,7 +3034,8 @@
           "tsvLine": 74061,
           "tsvText": "23798044\tDATA\t__ksymtab_param_ops_ullong",
           "section": "__ksymtab",
-          "macro": "EXPORT_SYMBOL"
+          "macro": "EXPORT_SYMBOL",
+          "crc": null
         },
         "kcfiSignature": null,
         "kcfiEvidence": "not applicable: this is a data object (struct kernel_param_ops), not a function, so it has no entry prefix and no indirect-call check",
