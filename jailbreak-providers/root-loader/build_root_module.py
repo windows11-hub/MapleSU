@@ -3080,16 +3080,37 @@ def gate_layout(ctx: VerifyContext, gate: Gate) -> None:
     gate.require(versions["size"] % 64 == 0, "__versions is a whole number of entries",
                  "size 0x%x" % versions["size"])
     raw_versions = elf.section_bytes(versions)
-    names = []
+    entries = []
     for index in range(versions["size"] // 64):
-        raw = raw_versions[index * 64 + 8:(index + 1) * 64]
-        names.append(raw.split(b"\x00")[0].decode("utf-8", "replace"))
-    gate.require("module_layout" not in names,
+        record = raw_versions[index * 64:(index + 1) * 64]
+        crc = int.from_bytes(record[0:4], "little")
+        name = record[8:64].split(b"\x00")[0].decode("utf-8", "replace")
+        entries.append((name, crc))
+    gate.extras["versions"] = ["%s=0x%08x" % (name, crc) for name, crc in entries]
+    gate.require("module_layout" not in [name for name, _ in entries],
                  "no module_layout CRC is pinned (we cannot supply one)",
-                 "entries: %r" % names)
-    gate.check(versions["size"] == 64,
-               "__versions is the single empty-name entry the glue emits",
-               "%d entries" % (versions["size"] // 64), fatal=False)
+                 "entries: %r" % [name for name, _ in entries])
+    # Every remaining entry has to equal the kernel's own CRC. check_version() is
+    # what refuses a mismatch, and it does so at load time with -ENOEXEC and no
+    # printk - the silent failure a real device produced. Comparing here turns that
+    # into a build error that names the symbol instead of a dead exploit at runtime.
+    crc_table = (ctx.contract.get("exportTable") or {}).get("crc")
+    if crc_table:
+        by_name = {}
+        for symbol in ctx.contract.get("requiredSymbols") or []:
+            by_name[symbol.get("name")] = (symbol.get("export") or {}).get("crc")
+        for name, crc in entries:
+            expected = by_name.get(name)
+            gate.require(expected is not None,
+                         "__versions entry %r has a contract CRC" % name,
+                         "the contract lists no CRC for it")
+            gate.check(crc == expected,
+                       "__versions CRC for %r equals the kernel's" % name,
+                       "module 0x%08x vs kernel 0x%08x" % (crc, expected))
+    else:
+        gate.check(not entries,
+                   "no CRCs are claimed when the contract has no CRC table",
+                   "%d entries with no source" % len(entries))
 
 
 # --------------------------------------------------------------------------- #
