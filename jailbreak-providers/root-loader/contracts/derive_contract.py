@@ -2084,7 +2084,13 @@ def build_contract(image_path: Path, symbols_path: Path) -> dict:
         if entry is None:
             return None
         address = entry["offset"]
-        if table["__kcrctab"]["start"] <= address < table["__kcrctab"]["stop"]:
+        # The class comes from the *__ksymtab* range the entry falls in, never from
+        # the CRC range: the two arrays live at different addresses, so bounding on
+        # __kcrctab classified every plain export as "outside" and returned None.
+        # That bug dropped _printk and call_usermodehelper while keeping the GPL
+        # symbols, because only the GPL branch happened to compare the right
+        # section. The array index is what pairs an entry with its CRC.
+        if export_table["__ksymtab"]["start"] <= address < export_table["__ksymtab"]["stop"]:
             base, slot = export_table["__ksymtab"], table["__kcrctab"]
         elif ("__kcrctab_gpl" in table and
               export_table["__ksymtab_gpl"]["start"] <= address <
@@ -2094,7 +2100,7 @@ def build_contract(image_path: Path, symbols_path: Path) -> dict:
             return None
         index = (address - base["start"]) // table["pairedEntryBytes"]
         position = slot["start"] + index * 4
-        if position + 4 > len(image):
+        if index < 0 or position + 4 > len(image):
             return None
         return int.from_bytes(image[position:position + 4], "little")
 
