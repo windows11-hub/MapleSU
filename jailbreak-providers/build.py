@@ -258,7 +258,7 @@ def build_root_product(output, ndk, report, contract=None):
         contract = resolve_root_contract(None)
     code = _log_command([sys.executable, str(ROOT / "root-loader" / "build_root_module.py"),
                          "--ndk-dir", str(ndk), "--out-dir", str(root_dir),
-                         "--contract", contract, "--quiet"] + extra,
+                         "--contract", contract, "--verbose"] + extra,
                         log_path)
     if code:
         report["root"] = {"error": "root-loader module build failed", "exitCode": code}
@@ -623,7 +623,7 @@ if __name__ == "__main__":
             command = [sys.executable,
                        str(ROOT / "root-loader" / "build_root_module.py"),
                        "--ndk-dir", str(ndk), "--out-dir", str(per_kmi / kmi),
-                       "--contract", str(candidate), "--quiet"]
+                       "--contract", str(candidate), "--verbose"]
             image = body.get("imagePath")
             if image and (REPO_ROOT / image).is_file():
                 command += ["--image", str(REPO_ROOT / image)]
@@ -644,7 +644,7 @@ if __name__ == "__main__":
         # FileNotFoundError after the module had already been assembled.
         root_command = [sys.executable, str(ROOT / "root-loader" / "build_root_module.py"),
                         "--ndk-dir", str(ndk), "--out-dir", str(root_dir),
-                        "--contract", contract, "--quiet"]
+                        "--contract", contract, "--verbose"]
         root_image = json.loads(Path(contract).read_text(encoding="utf-8")).get("imagePath")
         if root_image and (REPO_ROOT / root_image).is_file():
             root_command += ["--image", str(REPO_ROOT / root_image)]
