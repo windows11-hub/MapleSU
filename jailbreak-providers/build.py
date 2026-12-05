@@ -608,14 +608,16 @@ if __name__ == "__main__":
         per_kmi.mkdir(parents=True, exist_ok=True)
         built_families = []
         # Only the family the chosen contract targets is built here. The other
-        # contracts describe kernels this APK is not for, and several of them
-        # predate the CRC table, so their gates fail and the per-family loop - which
-        # treats a failure as "keep the stock payload" - still leaves a non-zero exit
-        # behind. Building one family keeps the exit code meaningful.
+        # contracts describe kernels this APK is not for, and several predate the
+        # CRC table, so their gates fail. The per-family loop treats a failure as
+        # "keep the stock payload", but the failed subprocess still leaves a
+        # non-zero exit behind - building one family keeps the exit meaningful.
         target_kmi = kmi_of(json.loads(Path(contract).read_text(encoding="utf-8"))
                             .get("kernelRelease") or "")
         for candidate in sorted((ROOT / "root-loader" / "contracts").glob("*.json")):
             body = json.loads(candidate.read_text(encoding="utf-8"))
+            if target_kmi is not None and kmi_of(body.get("kernelRelease") or "") != target_kmi:
+                continue
             kmi = kmi_of(body.get("kernelRelease") or "")
             if kmi is None:
                 continue
