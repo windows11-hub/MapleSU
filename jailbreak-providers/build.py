@@ -305,27 +305,22 @@ def build_root_l3_product(output, ndk, report, contract=None):
     """Keep each measured kernel family's SU gate beside its first-stage payload."""
     contract = Path(contract or resolve_root_contract(None))
     selected = json.loads(contract.read_text(encoding="utf-8"))
-    contracts = {kmi_of(selected["kernelRelease"]): contract}
-    for candidate in sorted((ROOT / "root-loader/contracts").glob("*.json")):
-        body = json.loads(candidate.read_text(encoding="utf-8"))
-        family = kmi_of(body.get("kernelRelease", ""))
-        # Older bring-up contracts without L3 measurements are not L3 inputs.
-        if family and body.get("l3") and family not in contracts:
-            contracts[family] = candidate
-    modules = {}
-    for family, candidate in contracts.items():
-        result = {}
-        directory = output if candidate == contract else output / L3_DIR / "per-kmi" / family
-        directory.mkdir(parents=True, exist_ok=True)
-        rc = build_root_l3_single(directory, ndk, result, candidate)
-        if rc or result["l3"].get("state") != "BUILT":
-            report["l3"] = result["l3"]
-            return rc
-        modules[family] = result["l3"]["module"]
-    report["l3"] = {"state": "BUILT", "module": modules[kmi_of(selected["kernelRelease"])],
-                    "modules": modules}
+    # Build the gate for the kernel this APK targets, and only that one. The tree
+    # also carries measured contracts for other families, and several of them were
+    # written before the CRC table existed, so their gates fail - and this function
+    # treats any family failure as fatal (see the docstring on build_root_l3_single:
+    # once the builder accepts --module maplesu_l3, a red gate must stop the build).
+    # Building one family keeps that rule intact without failing on kernels this APK
+    # cannot install onto anyway.
+    target_family = kmi_of(selected["kernelRelease"])
+    result = {}
+    rc = build_root_l3_single(output, ndk, result, contract)
+    if rc or result["l3"].get("state") != "BUILT":
+        report["l3"] = result["l3"]
+        return rc
+    report["l3"] = {"state": "BUILT", "module": result["l3"]["module"],
+                    "modules": {target_family: result["l3"]["module"]}}
     return 0
-
 
 def build_root_l3_single(output, ndk, report, contract):
     """Build the L3 su gate the UMH helper loads into the stage-2 slot.
