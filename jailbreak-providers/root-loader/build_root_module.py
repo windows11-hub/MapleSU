@@ -1244,6 +1244,19 @@ def recorded_cflags(out_dir: Path) -> list | None:
     return None
 
 
+def ctx_l2_imports(contract):
+    """The import set the L2 module declares, from the contract itself.
+
+    L2 names its imports explicitly (six kernel exports plus the cookie ops), so the
+    list travels in the contract; falling back to the module constant would pin one
+    family's shape into the builder.
+    """
+    imports = (contract.get("l2") or {}).get("imports")
+    if imports:
+        return set(imports)
+    return set(L2_EXPECTED_IMPORTS)
+
+
 def render_versions_section(contract, imports):
     """The __versions section for a set of imports, with the kernel's own CRCs.
 
@@ -1510,7 +1523,7 @@ def render_l2_glue(contract: dict, out: Path) -> str:
     rendered = template.replace("@L2_VERMAGIC@", contract["vermagic"])
     if re.search(r"@[A-Z0-9_]{2,}@", rendered):
         raise BuildError("the rendered L2 glue still contains a substitution token")
-    rendered = replace_versions_section(rendered, contract, L3_EXPECTED_IMPORTS)
+    rendered = replace_versions_section(rendered, contract, ctx_l2_imports(contract))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(rendered, encoding="utf-8")
     return sha256_bytes(rendered.encode("utf-8"))
@@ -1595,6 +1608,7 @@ def render_l3_glue(contract: dict, out: Path) -> str:
         raise BuildError("the rendered L3 glue still contains a substitution "
                          "token: a token outside the whitelist would reach the "
                          "assembler")
+    rendered = replace_versions_section(rendered, contract, L3_EXPECTED_IMPORTS)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(rendered, encoding="utf-8")
     return sha256_bytes(rendered.encode("utf-8"))
