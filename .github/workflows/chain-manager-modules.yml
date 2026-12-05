@@ -177,7 +177,20 @@ jobs:
           set -euo pipefail
           git config user.name "maplesu-ci"
           git config user.email "maplesu-ci@users.noreply.github.com"
-          git add jailbreak-providers/root-loader/contracts manager/src/main/assets/maplesu
+          # The repository ignores *.ko globally (generated binaries are not source).
+          # These two are exceptions, but an ignore rule that predates them would make
+          # "git add" a silent no-op and the manager job below would then fail on a
+          # missing asset - which is exactly what happened once. Force the add and then
+          # assert the index really contains them.
+          git add jailbreak-providers/root-loader/contracts
+          git add -f manager/src/main/assets/maplesu/root/maplesu_root.ko
+          git add -f manager/src/main/assets/maplesu/l3/android15-6.6/maplesu_l3.ko
+          echo "--- staged ---"
+          git diff --cached --name-status
+          git ls-files --error-unmatch manager/src/main/assets/maplesu/root/maplesu_root.ko >/dev/null \
+            || { echo "::error::maplesu_root.ko is not tracked"; exit 1; }
+          git ls-files --error-unmatch manager/src/main/assets/maplesu/l3/android15-6.6/maplesu_l3.ko >/dev/null \
+            || { echo "::error::maplesu_l3.ko is not tracked"; exit 1; }
           if git diff --cached --quiet; then
             echo "nothing to commit; modules already current"
           else
@@ -205,6 +218,9 @@ jobs:
       - name: Check out the modules the previous job committed
         uses: actions/checkout@v4
         with:
+          # The kernel-modules job pushed a new commit. Without this the checkout
+          # resolves the SHA that triggered the run and the staged assets are absent.
+          ref: main
           submodules: recursive
           fetch-depth: 0
 
