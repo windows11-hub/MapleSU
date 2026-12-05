@@ -195,6 +195,7 @@ def resolve_root_contract(explicit):
         image = body.get("imagePath")
         if image and (REPO_ROOT / image).is_file():
             buildable.append(candidate)
+    print("MAPLESU: contracts seen %d, buildable %s" % (len(documents), [c.name for c in buildable]))
     if len(buildable) == 1:
         return str(buildable[0])
     preferred = ROOT / "root-loader" / "contracts" / (
