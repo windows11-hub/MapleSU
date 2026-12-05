@@ -2033,8 +2033,71 @@ def build_contract(image_path: Path, symbols_path: Path) -> dict:
         "method": "a symbol's export class is the range its __ksymtab_<name> entry "
                   "address falls in; both bounds are the kernel's own linker "
                   "symbols, so no heuristic is involved",
-        "contiguous": (not gpl_merged and ksym_stop["offset"] == ksym_gpl["offset"]),
     }
+    # --- CRC table (CONFIG_MODVERSIONS) ---------------------------------- #
+    # Every symbol a module imports needs a `struct modversion_info` entry whose CRC
+    # equals the kernel's own, or check_version() rejects the load. The CRCs live in
+    # a parallel array: __kcrctab[i] belongs to the i-th 12-byte __ksymtab entry of
+    # the same section, because genksyms emits both tables in one pass. Without these
+    # numbers a module can only ship an empty __versions, which this kernel refuses -
+    # so the table has to travel in the contract instead of being guessed at build
+    # time.
+    kcrc = symbols.first("__start___kcrctab")
+    kcrc_stop = symbols.first("__stop___kcrctab")
+    kcrc_gpl = symbols.first("__start___kcrctab_gpl")
+    kcrc_gpl_stop = symbols.first("__stop___kcrctab_gpl")
+    if kcrc is not None and kcrc_stop is not None:
+        crc_table = {
+            "__kcrctab": {
+                "start": kcrc["offset"], "startHex": "0x%x" % kcrc["offset"],
+                "stop": kcrc_stop["offset"], "stopHex": "0x%x" % kcrc_stop["offset"],
+                "entries": (kcrc_stop["offset"] - kcrc["offset"]) // 4,
+            },
+            "pairedEntryBytes": 12,
+            "method": "__kcrctab[i * 4] is the CRC of the symbol whose __ksymtab "
+                      "entry sits at <ksymtab start> + i * 12: both arrays are "
+                      "generated together, so the index is the key",
+        }
+        if not gpl_merged and kcrc_gpl is not None and kcrc_gpl_stop is not None:
+            crc_table["__kcrctab_gpl"] = {
+                "start": kcrc_gpl["offset"],
+                "startHex": "0x%x" % kcrc_gpl["offset"],
+                "stop": kcrc_gpl_stop["offset"],
+                "stopHex": "0x%x" % kcrc_gpl_stop["offset"],
+                "entries": (kcrc_gpl_stop["offset"] - kcrc_gpl["offset"]) // 4,
+            }
+        export_table["crc"] = crc_table
+    else:
+        export_table["crc"] = None
+
+    def symbol_crc(name):
+        """The kernel's own CRC for one exported symbol, or None.
+
+        CONFIG_MODVERSIONS builds a __versions entry per import from exactly this
+        number; a module that invents its own fails check_version() with
+        "disagrees about version of symbol <name>" and never runs its init.
+        """
+        table = export_table["crc"]
+        if table is None:
+            return None
+        entry = symbols.first("__ksymtab_" + name)
+        if entry is None:
+            return None
+        address = entry["offset"]
+        if table["__kcrctab"]["start"] <= address < table["__kcrctab"]["stop"]:
+            base, slot = export_table["__ksymtab"], table["__kcrctab"]
+        elif ("__kcrctab_gpl" in table and
+              export_table["__ksymtab_gpl"]["start"] <= address <
+              export_table["__ksymtab_gpl"]["stop"]):
+            base, slot = export_table["__ksymtab_gpl"], table["__kcrctab_gpl"]
+        else:
+            return None
+        index = (address - base["start"]) // table["pairedEntryBytes"]
+        position = slot["start"] + index * 4
+        if position + 4 > len(image):
+            return None
+        return int.from_bytes(image[position:position + 4], "little")
+
 
     # --- required / optional / forbidden / runtime ---------------------- #
     def describe_export(name):
@@ -2059,6 +2122,7 @@ def build_contract(image_path: Path, symbols_path: Path) -> dict:
             "tsvText": ksymtab["text"],
             "section": klass["section"],
             "macro": klass["macro"],
+            "crc": symbol_crc(name),
         }
 
     required = []
