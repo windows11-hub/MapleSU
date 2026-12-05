@@ -176,12 +176,28 @@ def resolve_root_contract(explicit):
     documents = sorted((ROOT / "root-loader" / "contracts").glob("*.json"))
     if len(documents) == 1:
         return str(documents[0])
+    # Prefer a contract whose Image is actually in the tree: that is the only kind a
+    # module can be built from, and it is the one this build is meant to target. The
+    # reference contracts without an Image are kept for documentation and must not win
+    # this choice on alphabetical order alone.
+    buildable = []
+    for candidate in documents:
+        try:
+            body = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        image = body.get("imagePath")
+        if image and (ROOT / image).is_file():
+            buildable.append(candidate)
+    if len(buildable) == 1:
+        return str(buildable[0])
     preferred = ROOT / "root-loader" / "contracts" / (
         "6.6.89-android15-8-g7e1f3c083cc6-abogki467167594-4k.json")
     if preferred in documents:
         return str(preferred)
+    pool = buildable or documents
     raise SystemExit("several contracts exist; pass --root-contract: " +
-                     ", ".join(c.name for c in documents))
+                     ", ".join(c.name for c in pool))
 
 
 def build_root_product(output, ndk, report, contract=None):
@@ -556,6 +572,16 @@ if __name__ == "__main__":
             body = json.loads(candidate.read_text(encoding="utf-8"))
             kmi = kmi_of(body.get("kernelRelease") or "")
             if kmi is None:
+                continue
+            # A contract can only produce a loadable module when the Image it was
+            # derived from is present. The two upstream reference contracts ship
+            # without one (their imagePath names a file that was never committed), so
+            # building them here would fail and abort the whole provider build. They
+            # exist as documentation of the ABI; only contracts with their evidence
+            # in the tree are built.
+            declared_image = body.get("imagePath")
+            if not declared_image or not (ROOT / declared_image).is_file():
+                print("MAPLESU: skipping %s (no Image in tree)" % candidate.name)
                 continue
             command = [sys.executable,
                        str(ROOT / "root-loader" / "build_root_module.py"),
