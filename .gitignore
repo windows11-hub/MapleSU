@@ -122,6 +122,13 @@ keybox.xml
 # Public AOSP compatibility test keys, identified in the adjacent NOTICE.
 !manager/src/main/assets/maplesu/avb/testkey_rsa2048.pem
 !manager/src/main/assets/maplesu/avb/testkey_rsa4096.pem
+# Device kernel modules built by the DDK workflow for the target Image. They are the
+# loader-visible half of the jailbreak path: maplesu_root.ko opens the permissive
+# window and maplesu_l3.ko is the resident gate the daemon drives afterwards. Both
+# carry the exact vermagic of the kernel they were built from, so they are tracked
+# rather than rebuilt from a foreign reference blob.
+!manager/src/main/assets/maplesu/root/*.ko
+!manager/src/main/assets/maplesu/l3/**/*.ko
 
 # Download caches are not source dependencies.
 **/download/
