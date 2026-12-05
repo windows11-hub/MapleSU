@@ -1244,6 +1244,72 @@ def recorded_cflags(out_dir: Path) -> list | None:
     return None
 
 
+def render_versions_section(contract, imports):
+    """The __versions section for a set of imports, with the kernel's own CRCs.
+
+    The section used to be one empty-named entry, on the theory that its presence
+    alone satisfied check_version(). Disassembling check_version() on this image
+    shows why that is wrong: at 0x1810f4 it tests the section size and branches to
+    the success path only when the size rounds to zero. A 64-byte empty entry
+    therefore takes the lookup path, matches nothing, and returns 0 - the load is
+    refused with -ENOEXEC and no printk, which is exactly the silent failure this
+    module produced on the device.
+
+    One real struct modversion_info per import is emitted instead, carrying the CRC
+    the kernel records in __kcrctab. Without a CRC table in the contract the
+    section is dropped entirely, and check_version() treats a missing section the
+    same way as a zero-sized one: nothing to compare, nothing to refuse.
+
+    struct modversion_info on arm64 is 64 bytes: u32 crc, char name[56], padded.
+    """
+    crc_table = (contract.get("exportTable") or {}).get("crc")
+    if not crc_table:
+        return ""
+    by_name = {}
+    for symbol in contract.get("requiredSymbols") or []:
+        by_name[symbol.get("name")] = (symbol.get("export") or {}).get("crc")
+    body = []
+    for name in sorted(imports):
+        record = by_name.get(name)
+        if record is None:
+            raise BuildError(
+                "import %r has no CRC in the contract; a __versions entry cannot "
+                "be invented, and omitting it makes check_version() reject the "
+                "module" % name)
+        if len(name) >= 56:
+            raise BuildError("import %r does not fit modversion_info.name[56]" % name)
+        body.append("\t.long\t0x%08x" % record)
+        body.append('\t.asciz\t"%s"' % name)
+        body.append("\t.zero\t%d" % (56 - len(name) - 1))
+    return chr(10).join(['\t.section __versions,"a",@progbits',
+                         "\t.balign 8"] + body)
+
+
+VERSIONS_PLACEHOLDER = (
+    '\t.section __versions,"a",@progbits\n'
+    "\t.balign 8\n"
+    "\t.quad 0\n"
+    "\t.zero 56\n"
+)
+
+
+def replace_versions_section(rendered, contract, imports):
+    """Swap the template placeholder for the real __versions, or drop it.
+
+    Both glue templates carry the same four-line placeholder so the assembler
+    always sees a section. A template that lost it is a build error, not a module
+    that silently ships the empty entry again.
+    """
+    if VERSIONS_PLACEHOLDER not in rendered:
+        raise BuildError("the glue template no longer carries the __versions "
+                         "placeholder this builder rewrites")
+    replacement = render_versions_section(contract, imports)
+    if not replacement:
+        return rendered.replace(VERSIONS_PLACEHOLDER, "")
+    return rendered.replace(VERSIONS_PLACEHOLDER, replacement + chr(10))
+
+
+
 def render_glue(contract: dict, out: Path) -> str:
     """Copy root_glue.S.in with its one substitution token filled in.
 
@@ -1329,6 +1395,8 @@ def render_glue(contract: dict, out: Path) -> str:
     if re.search(r"@[A-Z0-9_]{2,}@", rendered):
         raise BuildError("the rendered glue still contains a substitution token: a "
                          "token outside the whitelist would reach the assembler")
+    rendered = replace_versions_section(rendered, contract,
+                                        EXPECTED_IMPORTS | OPTIONAL_IMPORTS)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(rendered, encoding="utf-8")
     return sha256_bytes(rendered.encode("utf-8"))
@@ -1436,6 +1504,7 @@ def render_l2_glue(contract: dict, out: Path) -> str:
     rendered = template.replace("@L2_VERMAGIC@", contract["vermagic"])
     if re.search(r"@[A-Z0-9_]{2,}@", rendered):
         raise BuildError("the rendered L2 glue still contains a substitution token")
+    rendered = replace_versions_section(rendered, contract, L3_EXPECTED_IMPORTS)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(rendered, encoding="utf-8")
     return sha256_bytes(rendered.encode("utf-8"))
