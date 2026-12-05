@@ -302,13 +302,49 @@ jobs:
       - name: Build the manager
         env:
           MINGW_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+          # Signing material reaches Gradle through the environment names the build
+          # script reads. They are only present for a release build; a debug build
+          # falls back to the AGP default key exactly as before.
+          MAPLE_RELEASE_STORE_FILE: ${{ inputs.variant == 'release' && format('{0}/maplesu-release.jks', runner.temp) || '' }}
+          MAPLE_RELEASE_STORE_PASSWORD: ${{ inputs.variant == 'release' && secrets.KEYSTORE_PASSWORD || '' }}
+          MAPLE_RELEASE_KEY_ALIAS: ${{ inputs.variant == 'release' && secrets.KEY_ALIAS || '' }}
+          MAPLE_RELEASE_KEY_PASSWORD: ${{ inputs.variant == 'release' && secrets.KEY_PASSWORD || '' }}
         run: |
-          ./gradlew.bat :manager:assembleDebug `
-            "-PmaplesuNormalPayloadDirectory=$env:MAPLESU_RELEASE_NORMAL_PAYLOAD" `
-            "-PmaplesuRustToolchain=1.99.1-x86_64-pc-windows-gnu" `
-            "-PmaplesuMingwBin=$env:MINGW_ROOT/ucrt64/bin" `
-            --no-daemon --no-build-cache --no-configuration-cache --max-workers=2 --console=plain --stacktrace
+          if ($env:GITHUB_REF_NAME -ne "main") {
+            throw "Signed release builds must run from the default branch."
+          }
+          if ("${{ inputs.variant }}" -eq "release") {
+            if ([string]::IsNullOrWhiteSpace("${{ secrets.KEYSTORE }}")) {
+              throw "KEYSTORE secret is not configured."
+            }
+            $store = Join-Path $env:RUNNER_TEMP "maplesu-release.jks"
+            [IO.File]::WriteAllBytes($store, [Convert]::FromBase64String("${{ secrets.KEYSTORE }}"))
+            Write-Output "release keystore: $((Get-Item $store).Length) bytes"
+            ./gradlew.bat :manager:assembleRelease `
+              "-PmaplesuNormalPayloadDirectory=$env:MAPLESU_RELEASE_NORMAL_PAYLOAD" `
+              "-PmaplesuRustToolchain=1.99.1-x86_64-pc-windows-gnu" `
+              "-PmaplesuMingwBin=$env:MINGW_ROOT/ucrt64/bin" `
+              --no-daemon --no-build-cache --no-configuration-cache --max-workers=2 --console=plain --stacktrace
+          } else {
+            ./gradlew.bat :manager:assembleDebug `
+              "-PmaplesuNormalPayloadDirectory=$env:MAPLESU_RELEASE_NORMAL_PAYLOAD" `
+              "-PmaplesuRustToolchain=1.99.1-x86_64-pc-windows-gnu" `
+              "-PmaplesuMingwBin=$env:MINGW_ROOT/ucrt64/bin" `
+              --no-daemon --no-build-cache --no-configuration-cache --max-workers=2 --console=plain --stacktrace
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Report the signing certificate
+        if: inputs.variant == 'release'
+        run: |
+          $apk = Get-ChildItem manager/build/outputs/apk/release/*.apk | Select-Object -First 1
+          if (-not $apk) { throw "no release APK produced" }
+          $apksigner = Get-ChildItem "$env:ANDROID_HOME/build-tools/*/apksigner.bat" | Sort-Object -Descending | Select-Object -First 1
+          if ($apksigner) {
+            & $apksigner.FullName verify --print-certs $apk.FullName
+          } else {
+            Write-Output "apksigner not found; skipping certificate read-back"
+          }
 
       - name: Upload provider build logs on failure
         if: failure()
@@ -324,6 +360,6 @@ jobs:
       - name: Upload the manager
         uses: actions/upload-artifact@v4
         with:
-          name: manager-with-modules-${{ github.sha }}
+          name: manager-${{ inputs.variant }}-with-modules-${{ github.sha }}
           if-no-files-found: error
           path: manager/build/outputs/apk/**/*.apk
