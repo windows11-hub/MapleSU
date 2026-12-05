@@ -1551,7 +1551,7 @@
         "tsvText": "23774980\tDATA\t__ksymtab__printk",
         "section": "__ksymtab",
         "macro": "EXPORT_SYMBOL",
-        "crc": null
+        "crc": 2459533016
       },
       "gplOnly": false,
       "gplExpectationMatched": true
@@ -1576,7 +1576,7 @@
         "tsvText": "23777116\tDATA\t__ksymtab_call_usermodehelper",
         "section": "__ksymtab",
         "macro": "EXPORT_SYMBOL",
-        "crc": null
+        "crc": 2817449156
       },
       "gplOnly": false,
       "gplExpectationMatched": true
@@ -1603,7 +1603,7 @@
         "tsvText": "23794264\tDATA\t__ksymtab_memset",
         "section": "__ksymtab",
         "macro": "EXPORT_SYMBOL",
-        "crc": null
+        "crc": 3703006381
       }
     }
   ],
@@ -2820,7 +2820,7 @@
           "tsvText": "23774980\tDATA\t__ksymtab__printk",
           "section": "__ksymtab",
           "macro": "EXPORT_SYMBOL",
-          "crc": null
+          "crc": 2459533016
         },
         "kcfiPrefix": "0xff4ef75c",
         "kcfiSignature": false,
@@ -2877,7 +2877,7 @@
         "tsvText": "23798044\tDATA\t__ksymtab_param_ops_ullong",
         "section": "__ksymtab",
         "macro": "EXPORT_SYMBOL",
-        "crc": null
+        "crc": 920389119
       },
       "paramOpsAddress": {
         "address": 17565128,
@@ -3035,7 +3035,7 @@
           "tsvText": "23798044\tDATA\t__ksymtab_param_ops_ullong",
           "section": "__ksymtab",
           "macro": "EXPORT_SYMBOL",
-          "crc": null
+          "crc": 920389119
         },
         "kcfiSignature": null,
         "kcfiEvidence": "not applicable: this is a data object (struct kernel_param_ops), not a function, so it has no entry prefix and no indirect-call check",
