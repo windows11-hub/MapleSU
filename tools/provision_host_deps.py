@@ -29,9 +29,18 @@ import hashlib
 import os
 from pathlib import Path
 import sys
+import time
 import urllib.request
 
-CENTRAL = "https://repo1.maven.org/maven2"
+# Maven Central rate-limits anonymous CI traffic (HTTP 429). Several public mirrors carry
+# the same artifacts by digest; each is tried in turn, and a 429 moves on instead of
+# failing the build. The digest check below is what makes trying several sources safe.
+MIRRORS = [
+    "https://repo1.maven.org/maven2",
+    "https://repo.maven.apache.org/maven2",
+    "https://maven-central.storage-download.googleapis.com/maven2",
+    "https://mirrors.cloud.tencent.com/nexus/repository/maven-public",
+]
 
 # (group, artifact, version, sha256 of the .jar exactly as published)
 ARTIFACTS = [
@@ -77,25 +86,49 @@ def present(root: Path, group: str, artifact: str, version: str, expected: str) 
     return False
 
 
+def _download(url: str, attempts: int = 3) -> tuple[bytes | None, str]:
+    """One URL, with backoff. A 429 is retried slower: it usually clears in seconds."""
+    delay = 2.0
+    last = ""
+    for attempt in range(attempts):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "maplesu-ci"})
+            with urllib.request.urlopen(request, timeout=180) as response:
+                return response.read(), ""
+        except Exception as error:  # network, HTTP status, TLS
+            last = str(error)
+            if "429" in last:
+                time.sleep(delay * (attempt + 1))
+                delay *= 2
+                continue
+            if attempt + 1 < attempts and ("timed out" in last or "reset" in last):
+                time.sleep(delay)
+                delay *= 2
+                continue
+            break
+    return None, last
+
+
 def fetch(root: Path, group: str, artifact: str, version: str,
           expected: str) -> tuple[bool, str]:
     if present(root, group, artifact, version, expected):
         return True, "already cached"
-    url = (f"{CENTRAL}/{group.replace('.', '/')}/{artifact}/{version}/"
-           f"{artifact}-{version}.jar")
-    try:
-        request = urllib.request.Request(url, headers={"User-Agent": "maplesu-ci"})
-        with urllib.request.urlopen(request, timeout=180) as response:
-            payload = response.read()
-    except Exception as error:  # network, HTTP status, TLS
-        return False, f"download failed: {error}"
-    actual = hashlib.sha256(payload).hexdigest()
-    if actual != expected:
-        return False, f"sha256 mismatch: expected {expected}, got {actual}"
-    slot = root / group / artifact / version / actual
-    slot.mkdir(parents=True, exist_ok=True)
-    (slot / f"{artifact}-{version}.jar").write_bytes(payload)
-    return True, f"fetched {len(payload)} bytes"
+    relative = f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.jar"
+    errors = []
+    for mirror in MIRRORS:
+        payload, error = _download(f"{mirror.rstrip('/')}/{relative}")
+        if payload is None:
+            errors.append(f"{mirror.split('/')[2]}: {error}")
+            continue
+        actual = hashlib.sha256(payload).hexdigest()
+        if actual != expected:
+            errors.append(f"{mirror.split('/')[2]}: sha256 {actual[:12]} != {expected[:12]}")
+            continue
+        slot = root / group / artifact / version / actual
+        slot.mkdir(parents=True, exist_ok=True)
+        (slot / f"{artifact}-{version}.jar").write_bytes(payload)
+        return True, f"fetched {len(payload)} bytes from {mirror.split('/')[2]}"
+    return False, "; ".join(errors[:3]) if errors else "no mirror reached"
 
 
 def main(argv: list[str]) -> int:
