@@ -128,7 +128,12 @@ CLANG_FLAGS = [
     "-fsanitize=kcfi",           # emits the prefix AND the checks; never strip it
     "-mbranch-protection=pac-ret",       # CONFIG_ARM64_PTR_AUTH_KERNEL; not
                                  # "standard", because CONFIG_ARM64_BTI_KERNEL is off
-    "-O2",
+    "-Oz",                      # smallest code: module_alloc() must find one
+                                 # contiguous run inside a 128 MB module region, and
+                                 # init_module.text is what decides that run. Measured
+                                 # on this image: -Oz gives .text 7508 vs -O2 9020 for
+                                 # the L3 TU alone; the whole module is what matters,
+                                 # see the -Oz note on L3_CLANG_FLAGS.
     "-Wall",
     "-Wextra",
     "-Werror",
