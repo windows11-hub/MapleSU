@@ -282,6 +282,23 @@ jobs:
           python tools/restore_release_inputs.py --archive (Join-Path $env:RUNNER_TEMP $locked.asset) --github-env $env:GITHUB_ENV
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Warm the cargo cache the ghostlock extractor needs
+        env:
+          MINGW_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          # jailbreak-providers/ghostlock/build_extractor.py runs cargo with
+          # --offline and CARGO_NET_OFFLINE=true, so the registry index and every
+          # dependency must already be in ~/.cargo. On a clean runner they are not,
+          # and the build dies with "no matching package named anyhow found" AFTER
+          # all the native targets have linked - which reads like a code failure but
+          # is only a missing fetch. Populate the cache here, online, once.
+          $manifest = "jailbreak-providers/ghostlock/extractor-native/Cargo.toml"
+          if (-not (Test-Path $manifest)) { throw "$manifest missing" }
+          rustup component add rust-src --toolchain 1.99.1-x86_64-pc-windows-gnu 2>$null
+          cargo +1.99.1-x86_64-pc-windows-gnu fetch --manifest-path $manifest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Write-Output "cargo registry populated"
+
       - name: Build the manager
         env:
           MINGW_ROOT: ${{ steps.msys2.outputs.msys2-location }}
