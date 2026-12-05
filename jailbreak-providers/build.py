@@ -195,8 +195,6 @@ def resolve_root_contract(explicit):
     for candidate in documents:
         try:
             body = json.loads(candidate.read_text(encoding="utf-8"))
-            if target_kmi is not None and kmi_of(body.get("kernelRelease") or "") != target_kmi:
-                continue
         except (OSError, ValueError):
             continue
         parsed.append((candidate, body))
