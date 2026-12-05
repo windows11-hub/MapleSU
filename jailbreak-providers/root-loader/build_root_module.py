@@ -1279,7 +1279,13 @@ def render_versions_section(contract, imports):
         if len(name) >= 56:
             raise BuildError("import %r does not fit modversion_info.name[56]" % name)
         body.append("\t.long\t0x%08x" % record)
-        body.append('\t.asciz\t"%s"' % name)
+        # struct modversion_info on arm64 is { u32 crc; char name[56]; } but the
+        # member sits at +0x8, not +0x4: the four bytes between them are padding that
+        # BTF reports as such. Emitting only crc+name produces 60-byte records, and a
+        # section whose size is not a multiple of 64 is rejected by the builder gate
+        # (and by check_version() on the device).
+        body.append("\t.long\t0")
+        body.append("\t.asciz\t\"%s\"" % name)
         body.append("\t.zero\t%d" % (56 - len(name) - 1))
     return chr(10).join(['\t.section __versions,"a",@progbits',
                          "\t.balign 8"] + body)
