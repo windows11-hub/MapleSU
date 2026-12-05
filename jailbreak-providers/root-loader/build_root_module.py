@@ -1847,7 +1847,11 @@ def build(ndk: Path, out_dir: Path, contract: dict, log: Log,
             injected += ["-DMAPLESU_L3_POLICY_BRIDGE=1"]
         if l3_facts.get("bootSdk"):
             injected += ["-DMAPLESU_L3_BOOT_SDK=1"]
-        cflags = list(CLANG_FLAGS) + family + injected + list(extra_flags)
+        # -ffunction-sections/-fdata-sections are what --gc-sections needs to drop the
+        # SDK entry points this module never calls; without them every TU is one
+        # indivisible .text and the collector has nothing to work with.
+        cflags = (list(CLANG_FLAGS) + family + injected +
+                  ["-ffunction-sections", "-fdata-sections"] + list(extra_flags))
         module_name = L3_MODULE
         object_name = L3_MODULE + ".o"
     else:
@@ -1922,7 +1926,19 @@ def build(ndk: Path, out_dir: Path, contract: dict, log: Log,
                           ".bss : { *(.bss) *(.bss.*) } "
                           ".data : { *(.data) *(.data.*) } }\n", encoding="utf-8")
         link_flags = ["-T", str(script)]
-    runner([ld, "-r", *link_flags, "-o", module_path, *objects])
+    if module == L3_MODULE:
+        # Collect what the module cannot reach. The rule is the loader's own root set:
+        # __this_module, init_module, cleanup_module and the sections module_finalize
+        # demands are KEEP()'d by the script, everything else is collected. The script
+        # is deliberately explicit rather than a catch-all - a collected entry point is
+        # a load-time failure, not a smaller module.
+        gc_script = MODULE_DIR / "l3_gc.lds"
+        if not gc_script.is_file():
+            raise BuildError("module/l3_gc.lds is missing; the L3 link needs it")
+        link_flags = ["-T", str(gc_script)] + link_flags
+        runner([ld, "-r", "--gc-sections", *link_flags, "-o", module_path, *objects])
+    else:
+        runner([ld, "-r", *link_flags, "-o", module_path, *objects])
     log("  [ld]  ld.lld -r -o %s (%d bytes, sha256 %s)"
         % (rel(module_path), module_path.stat().st_size,
            sha256_file(module_path)[:16] + "..."))
