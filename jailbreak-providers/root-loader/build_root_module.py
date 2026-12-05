@@ -1873,6 +1873,18 @@ def build(ndk: Path, out_dir: Path, contract: dict, log: Log,
     obj = out_dir / object_name
     runner([clang, *cflags, source, "-o", obj])
     objects.append(obj)
+
+    # The compiler may turn an aggregate copy into a call to memcpy/memset even with
+    # -fno-builtin: that flag only suppresses library builtins, not the mid-end's own
+    # idiom recognition, and -Oz recognises more of them than -O2 did. The import set
+    # is a hard gate, so one extra import aborts the build - which is exactly what
+    # -Oz produced (`extra: [memcpy]`). These three are plain AAPCS64 code with no
+    # relocation and no kernel symbol, linked first so any TU's reference resolves
+    # inside this module instead of adding a fourth CRC to pin.
+    mem_helper = MODULE_DIR / "mem_freestanding.S"
+    mem_obj = out_dir / "mem_freestanding.o"
+    runner([clang, *ASM_FLAGS, str(mem_helper), "-o", str(mem_obj)])
+    objects.append(mem_obj)
     log("  [c]   %-28s -> %s (%d bytes)"
         % (rel(source), rel(obj), obj.stat().st_size))
 
