@@ -76,6 +76,35 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-native.txt
 
+      - name: Set up JDK 17 for the L3 host generator
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Provision the Kotlin toolchain the L3 generator reads
+        run: |
+          set -euo pipefail
+          # maplesu_l3.ko is not a pure C build: tools/specgen/specgen/product.py
+          # compiles and runs the manager's own Kotlin generator on the host JVM to
+          # read the subject layout out of the Image, and it finds its toolchain in
+          # the Gradle module cache. A runner that only builds kernel modules has
+          # never run Gradle, so that cache is empty and the build stops with
+          # ULTRA_HOST_DEPENDENCY_MISSING. Populate the seven jars it asks for.
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-host"
+          echo "GRADLE_USER_HOME=$GRADLE_USER_HOME" >> "$GITHUB_ENV"
+          python tools/provision_host_deps.py
+
+      - name: Confirm the L3 generator can see its toolchain
+        run: |
+          set -euo pipefail
+          python tools/provision_host_deps.py --check
+          # android.jar comes from the SDK the L3 generator also needs.
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar" \
+            || { echo "::error::android-37.0 platform missing"; ls "$ANDROID_HOME/platforms" || true; exit 1; }
+          echo "android.jar: $(stat -c%s "$ANDROID_HOME/platforms/android-37.0/android.jar") bytes"
+          echo "java: $(java -version 2>&1 | head -n1)"
+
       - name: Locate the device Image and symbols
         run: |
           set -euo pipefail
