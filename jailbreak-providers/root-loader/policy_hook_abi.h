@@ -15,7 +15,14 @@
 #define MSU_POLICY_QUERY_HOOK_COUNT 9u
 #define MSU_POLICY_HOOK_COUNT 12u
 #define MSU_POLICY_HOOK_CHUNK 32768u
-#define MSU_POLICY_HOOK_MAX_IMAGE (4u * 1024u * 1024u)
+/* Largest hook image this module will stage. The value sizes TWO page-indexed
+ * byte tables (writable[]/executable[] in maplesu_policy_hook.c), so it costs
+ * MAX_IMAGE/PAGE_BYTES bytes of .bss each - 1024+1024 at 4 MB. Module .bss is
+ * what module_alloc() has to find contiguously inside a 128 MB module region,
+ * and on this device a 12-page request failed with ENOMEM while a 1-page one
+ * succeeded. The policy bundles that actually load are tens of KB, so 512 KB
+ * keeps every real image comfortably inside the limit while halving that cost. */
+#define MSU_POLICY_HOOK_MAX_IMAGE (512u * 1024u)
 
 enum msu_policy_hook_command {
     MSU_PH_QUERY, MSU_PH_LOOKUP, MSU_PH_ALLOCATE, MSU_PH_RELEASE,
